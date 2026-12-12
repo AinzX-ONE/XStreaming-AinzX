@@ -67,10 +67,9 @@ internal fun LibraryFilterSheet(
     onRating: (Int) -> Unit,
     ratingLoading: Boolean,
     ratingFailed: Boolean,
-    playableVisible: Boolean,
-    playableOnly: Boolean,
-    onPlayableOnly: (Boolean) -> Unit,
-    plan: GfnPlan,
+    premiumVisible: Boolean,
+    premiumOnly: Boolean,
+    onPremiumOnly: (Boolean) -> Unit,
     resultCount: Int,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -137,22 +136,16 @@ internal fun LibraryFilterSheet(
                     enabled = catalogAvailable,
                     onChange = onCatalog,
                 )
-                PriceSliderBlock(priceScale, pricePosition, onPrice)
-                RatingSliderBlock(ratingPosition, onRating, ratingLoading, ratingFailed)
-                if (playableVisible) {
+                if (premiumVisible) {
                     SwitchRow(
-                        title = stringResource(R.string.library_filter_playable),
-                        subtitle = if (plan.known) {
-                            stringResource(R.string.library_filter_playable_note, stringResource(gfnPlanNameRes(plan)))
-                        } else {
-                            stringResource(R.string.library_filter_playable_unknown)
-                        },
-                        subtitleColor = Palette.textDim,
-                        checked = playableOnly && plan.known,
-                        enabled = plan.known,
-                        onChange = onPlayableOnly,
+                        title = stringResource(R.string.library_filter_premium_only),
+                        subtitle = null,
+                        checked = premiumOnly,
+                        onChange = onPremiumOnly,
                     )
                 }
+                PriceSliderBlock(priceScale, pricePosition, onPrice)
+                RatingSliderBlock(ratingPosition, onRating, ratingLoading, ratingFailed)
 
                 Button(
                     onClick = onDismiss,

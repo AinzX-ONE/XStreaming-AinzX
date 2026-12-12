@@ -74,9 +74,7 @@
     <string name="library_rating_negative">不評</string>
     <string name="library_rating_very_negative">非常に不評</string>
     <string name="library_rating_overwhelmingly_negative">圧倒的に不評</string>
-    <string name="library_filter_playable">自分のプランで遊べるものだけ</string>
-    <string name="library_filter_playable_note">いまのプラン(%1$s)で遊べないタイトルを除きます。</string>
-    <string name="library_filter_playable_unknown">プランを取得できませんでした。</string>
+    <string name="library_filter_premium_only">有料会員限定</string>
     <string name="gfn_plan_free">Free</string>
     <string name="gfn_plan_performance">Performance</string>
     <string name="gfn_plan_ultimate">Ultimate</string>

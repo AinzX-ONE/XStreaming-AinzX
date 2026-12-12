@@ -46,67 +46,41 @@ class GfnAccessRulesTest {
         assertTrue(GfnAccessRules.premiumOnly(title, both))
     }
 
-    // ---- the plan filter ----
-
-    @Test
-    fun aLowerPlanLocksAGeForceNowOnlyTitle() {
-        val perf = gfnTitle("a", GfnTier.PERFORMANCE)
-        assertTrue(GfnAccessRules.lockedByPlan(perf, GfnPlan.FREE, gfnOnly))
-        assertFalse(GfnAccessRules.lockedByPlan(perf, GfnPlan.PERFORMANCE, gfnOnly))
-        assertFalse(GfnAccessRules.lockedByPlan(perf, GfnPlan.ULTIMATE, gfnOnly))
-        val ultimate = gfnTitle("u", GfnTier.ULTIMATE)
-        assertTrue(GfnAccessRules.lockedByPlan(ultimate, GfnPlan.PERFORMANCE, gfnOnly))
-        assertFalse(GfnAccessRules.lockedByPlan(gfnTitle("f", GfnTier.FREE), GfnPlan.FREE, gfnOnly))
-    }
-
-    @Test
-    fun anUnknownPlanOrTierNeverLocksAnything() {
-        assertFalse(GfnAccessRules.lockedByPlan(gfnTitle("a", GfnTier.ULTIMATE), GfnPlan.UNKNOWN, gfnOnly))
-        assertFalse(GfnAccessRules.lockedByPlan(gfnTitle("b", null), GfnPlan.FREE, gfnOnly))
-        assertFalse(GfnAccessRules.lockedByPlan(CatalogTitle(key = "x", title = "X"), GfnPlan.FREE, gfnOnly))
-    }
-
-    @Test
-    fun aTitleXboxCloudPlaysToStaysWhileThatServiceIsInScope() {
-        val shared = gfnTitle("a", GfnTier.PERFORMANCE, withXbox = true)
-        assertFalse(GfnAccessRules.lockedByPlan(shared, GfnPlan.FREE, both))
-        assertTrue(GfnAccessRules.lockedByPlan(shared, GfnPlan.FREE, gfnOnly))
-        // GeForce NOW out of scope: nothing of it counts.
-        assertFalse(GfnAccessRules.lockedByPlan(shared, GfnPlan.FREE, xboxOnly))
-    }
+    // ---- the paid-members-only filter ----
 
     private val store = LibraryFilters(mode = LibraryMode.STORE, wishlist = false, sort = SortMode.NAME)
 
     private fun keys(titles: List<CatalogTitle>, filters: LibraryFilters) =
         LibraryList.build(titles, filters, emptySet(), emptyList(), emptyMap()).map { it.key }
 
-    @Test
-    fun theStoreListDropsWhatThePlanCannotPlay() {
-        val titles = listOf(
-            gfnTitle("a", GfnTier.PERFORMANCE),
-            gfnTitle("b", GfnTier.FREE),
-            gfnTitle("c", null),
-            gfnTitle("d", GfnTier.PERFORMANCE, withXbox = true),
-            gfnTitle("e", GfnTier.ULTIMATE),
-        )
-        val free = store.copy(playableOnly = true, gfnPlan = GfnPlan.FREE)
-        assertEquals(listOf("b", "c", "d"), keys(titles, free))
-        assertEquals(listOf("b", "c", "d"), keys(titles, free.copy(xcloud = false, gfn = false)))
-        // Only GeForce NOW looked at: the title Xbox also has is no longer saved by it.
-        assertEquals(listOf("b", "c"), keys(titles, free.copy(gfn = true)))
+    private val titles = listOf(
+        gfnTitle("a", GfnTier.PERFORMANCE),
+        gfnTitle("b", GfnTier.FREE),
+        gfnTitle("c", null),
+        gfnTitle("d", GfnTier.PERFORMANCE, withXbox = true),
+        gfnTitle("e", GfnTier.ULTIMATE),
+    )
 
-        val perf = store.copy(playableOnly = true, gfnPlan = GfnPlan.PERFORMANCE)
-        assertEquals(listOf("a", "b", "c", "d"), keys(titles, perf))
-        assertEquals(listOf("a", "b", "c", "d", "e"), keys(titles, store.copy(playableOnly = true, gfnPlan = GfnPlan.ULTIMATE)))
+    @Test
+    fun theSwitchKeepsOnlyThePaidOnlyTitles() {
+        val on = store.copy(premiumOnly = true)
+        // GeForce NOW in scope (no provider chip: both are): exactly the titles the list locks.
+        assertEquals(listOf("a", "d", "e"), keys(titles, on))
+        assertEquals(listOf("a", "d", "e"), keys(titles, on.copy(gfn = true)))
+        // Off: everything stays.
+        assertEquals(listOf("a", "b", "c", "d", "e"), keys(titles, store))
     }
 
     @Test
-    fun theSwitchDoesNothingUntilThePlanIsKnownOrWhenOff() {
-        val titles = listOf(gfnTitle("a", GfnTier.ULTIMATE), gfnTitle("b", GfnTier.FREE))
-        assertEquals(listOf("a", "b"), keys(titles, store.copy(playableOnly = true, gfnPlan = GfnPlan.UNKNOWN)))
-        assertEquals(listOf("a", "b"), keys(titles, store.copy(playableOnly = false, gfnPlan = GfnPlan.FREE)))
-        assertFalse(store.copy(playableOnly = true, gfnPlan = GfnPlan.UNKNOWN).playableActive)
-        assertTrue(store.copy(playableOnly = true, gfnPlan = GfnPlan.FREE).playableActive)
+    fun theSwitchIsIndependentOfThePlan() {
+        // LibraryFilters carries no plan at all: the same result for any account.
+        assertEquals(listOf("a", "d", "e"), keys(titles, store.copy(premiumOnly = true)))
+    }
+
+    @Test
+    fun withGeForceNowOutOfScopeNothingIsPaidOnly() {
+        // Only Xbox Cloud looked at: no title is "paid only" there, so the switch leaves none.
+        assertEquals(emptyList<String>(), keys(titles, store.copy(premiumOnly = true, xcloud = true)))
     }
 
     // ---- the detail ----

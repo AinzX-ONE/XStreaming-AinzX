@@ -74,7 +74,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xstreaming.R
-import com.xstreaming.auth.GfnAccountState
 import com.xstreaming.app.AppContainer
 import com.xstreaming.catalog.CatalogState
 import com.xstreaming.catalog.CatalogTitle
@@ -115,10 +114,6 @@ internal fun LibraryScreen(
     val scope = rememberCoroutineScope()
 
     val catalogState by container.catalog.state.collectAsState()
-    // The GeForce NOW plan (read once per sign-in) for the "playable with my plan" filter.
-    val gfnAccount by container.auth.gfn.collectAsState()
-    val gfnPlan by library.gfnPlan.plan.collectAsState()
-    LaunchedEffect(gfnAccount) { library.gfnPlan.load(gfnAccount is GfnAccountState.SignedIn) }
     val revision by library.revision.collectAsState()
 
     // The repository paints its caches on its own; fetch what is stale once per process.
@@ -133,7 +128,7 @@ internal fun LibraryScreen(
     // Store side: the price slider's position (the last one = no limit) and the rating floor's.
     var priceStep by rememberSaveable { mutableStateOf(PriceScale.NO_LIMIT) }
     var ratingStep by rememberSaveable { mutableStateOf(0) }
-    var filterPlayable by rememberSaveable { mutableStateOf(false) }
+    var filterPremium by rememberSaveable { mutableStateOf(false) }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     // Each mode keeps the order picked there.
     var sortOwned by rememberSaveable { mutableStateOf(defaultSort(LibraryMode.OWNED).name) }
@@ -228,8 +223,7 @@ internal fun LibraryScreen(
         priceLimit = if (storeMode) priceScale.limit(priceStep) else null,
         priceCurrency = priceScale.currency,
         ratingStep = if (storeMode) ratingStep else 0,
-        playableOnly = storeMode && filterPlayable,
-        gfnPlan = gfnPlan,
+        premiumOnly = storeMode && filterPremium,
         sort = sort,
     )
     val items = remember(titles, filters, favoriteKeys, wishlist, playHistory, extras) {
@@ -292,17 +286,16 @@ internal fun LibraryScreen(
             onRating = { ratingStep = it },
             ratingLoading = extras.steamReviewsLoading,
             ratingFailed = extras.steamReviewsFailed,
-            playableVisible = providerScope.gfn,
-            playableOnly = filterPlayable,
-            onPlayableOnly = { filterPlayable = it },
-            plan = gfnPlan,
+            premiumVisible = providerScope.gfn,
+            premiumOnly = filterPremium,
+            onPremiumOnly = { filterPremium = it },
             resultCount = items.size,
             // Favorites and Wishlist are pills of their own: Reset leaves them as they are.
             onReset = {
                 filterCatalog = false
                 priceStep = PriceScale.NO_LIMIT
                 ratingStep = 0
-                filterPlayable = false
+                filterPremium = false
             },
             onDismiss = { filterSheetOpen = false },
         )
@@ -366,7 +359,7 @@ internal fun LibraryScreen(
                 // The Library has nothing to filter by price, rating or catalog: the sheet is the Store's.
                 val activeFilters = (if (filterCatalog && providerScope.catalogAvailable) 1 else 0) +
                     (if (filters.priceActive) 1 else 0) + (if (filters.ratingActive) 1 else 0) +
-                    (if (filters.playableActive && providerScope.gfn) 1 else 0)
+                    (if (filters.premiumOnly && providerScope.gfn) 1 else 0)
                 FilterPill(
                     label = stringResource(R.string.library_filter_more),
                     active = activeFilters > 0,

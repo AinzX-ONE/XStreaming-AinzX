@@ -10,19 +10,6 @@ object GfnAccessRules {
     fun premiumOnly(title: CatalogTitle, scope: ProviderScope): Boolean =
         scope.gfn && title.gfn?.minTier?.premium == true
 
-    /**
-     * The "playable with my plan" filter hides a title only when GeForce NOW is the way to play it
-     * in the current scope and the account's [plan] is known and lower than the title's tier. A
-     * title Xbox Cloud lists too stays (that service is in scope and can play it); an unknown plan
-     * or an unknown tier never hides anything.
-     */
-    fun lockedByPlan(title: CatalogTitle, plan: GfnPlan, scope: ProviderScope): Boolean {
-        if (!plan.known || !scope.gfn) return false
-        val tier = title.gfn?.minTier ?: return false
-        if (plan.covers(tier)) return false
-        return !(scope.xcloud && title.xcloud != null)
-    }
-
     /** The detail's warning: the plan is known and lower than what the title needs. */
     fun missingTier(title: CatalogTitle, plan: GfnPlan): GfnTier? {
         val tier = title.gfn?.minTier ?: return null
