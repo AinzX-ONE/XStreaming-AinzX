@@ -430,7 +430,12 @@ object GfnCatalogClient {
     private const val BROWSE_MAX_PAGES = 40
     private const val BROWSE_PAGE_RETRIES = 2
     private const val BROWSE_PAGE_RETRY_DELAY_MS = 1000L
-    private const val BROWSE_QUERY = """query GetStoreBrowseApps(
+    // The extended selection only adds diagnostic fields (see GfnCatalogFieldDiag); the original one
+    // is the fallback if NVIDIA refuses the extra fields.
+    private fun browseQuery(extended: Boolean): String {
+        val gameFields = if (extended) GfnCatalogFieldDiag.GAME_FIELDS_EXTENDED else GfnCatalogFieldDiag.GAME_FIELDS_ORIGINAL
+        val variantFields = if (extended) GfnCatalogFieldDiag.VARIANT_FIELDS_EXTENDED else GfnCatalogFieldDiag.VARIANT_FIELDS_ORIGINAL
+        return """query GetStoreBrowseApps(
   ${'$'}vpcId: String!,
   ${'$'}locale: String!,
   ${'$'}sortString: String!,
@@ -451,16 +456,19 @@ object GfnCatalogClient {
       id
       title
       images { HERO_IMAGE TV_BANNER KEY_ART GAME_BOX_ART }
-      gfn { playType playabilityState }
+      $gameFields
       variants {
         id
         appStore
         storeUrl
-        gfn { library { status subscription } }
+        $variantFields
       }
     }
   }
 }"""
+    }
+
+    private val fieldDiagGate = GfnCatalogFieldDiag.Gate()
 
     // Throws (never returns null) on failure, after BROWSE_PAGE_RETRIES
     // extra attempts -- the caller treats that as "give up on the crawl",
@@ -477,14 +485,28 @@ object GfnCatalogClient {
                     "cursor" to cursor,
                     "filters" to emptyMap<String, Any?>(),
                 )
-                val request = graphqlRequest(token, BROWSE_QUERY, variables)
-                httpClient(GRAPHQL_TIMEOUT_SECONDS).newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw java.io.IOException("GFN browse page failed (${response.code})")
+                // Parsed JSON of a page asked with [query]; null for a non-200 / unreadable answer
+                // (the extended query's refusal), thrown for the original query as before.
+                fun ask(query: String, orThrow: Boolean): Map<String, Any?>? {
+                    val request = graphqlRequest(token, query, variables)
+                    httpClient(GRAPHQL_TIMEOUT_SECONDS).newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            if (orThrow) throw java.io.IOException("GFN browse page failed (${response.code})")
+                            return null
+                        }
+                        val body = response.body?.string()
+                        if (body == null) {
+                            if (orThrow) throw java.io.IOException("empty body")
+                            return null
+                        }
+                        return parseJsonObject(body) ?: if (orThrow) throw java.io.IOException("malformed body") else null
                     }
-                    val body = response.body?.string() ?: throw java.io.IOException("empty body")
-                    return parseJsonObject(body) ?: throw java.io.IOException("malformed body")
                 }
+                return GfnCatalogFieldDiag.fetchWithFallback(
+                    gate = fieldDiagGate,
+                    extended = { ask(browseQuery(extended = true), orThrow = false) },
+                    original = { ask(browseQuery(extended = false), orThrow = true)!! },
+                )
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < BROWSE_PAGE_RETRIES) {
@@ -504,6 +526,7 @@ object GfnCatalogClient {
         var cursor = ""
         var complete = false
         var totalCount: Int? = null
+        val fieldStats = GfnCatalogFieldDiag.Stats()
         for (page in 0 until BROWSE_MAX_PAGES) {
             val payload = try {
                 fetchBrowsePage(token, vpcId, locale, cursor)
@@ -519,6 +542,7 @@ object GfnCatalogClient {
                 break
             }
             games.addAll(items.flatMap { toBrowseGames(it) })
+            items.forEach { runCatching { fieldStats.add(it) } }
             if (pageInfo?.get("hasNextPage") != true) {
                 complete = true
                 break
@@ -528,6 +552,14 @@ object GfnCatalogClient {
                 break // Cursor didn't advance -- a server anomaly, not exhaustion.
             }
             cursor = next
+        }
+        // Diagnostic only: once per crawl, never allowed to fail the catalog.
+        runCatching {
+            if (games.isNotEmpty()) {
+                val extra = if (fieldDiagGate.extendedRefused) "extended selection refused, original used" else "extended selection used"
+                com.xstreaming.core.diag.Diagnostics.log(GfnCatalogFieldDiag.TAG, "crawl complete=$complete total=$totalCount ($extra)")
+                fieldStats.lines().forEach { com.xstreaming.core.diag.Diagnostics.log(GfnCatalogFieldDiag.TAG, it) }
+            }
         }
         return FullCatalogResult(games, complete, totalCount)
     }
