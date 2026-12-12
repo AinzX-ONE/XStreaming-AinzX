@@ -38,6 +38,11 @@ data class LibraryExtras(
     val steamReviews: Map<String, SteamReviewSummary> = emptyMap(),
     /** A review fetch is running: titles still waiting for a verdict are not hidden by the rating filter. */
     val steamReviewsLoading: Boolean = false,
+    /**
+     * The last review fetch got nothing from Steam (unreachable, redirected, throttled): the rating
+     * filter then keeps titles whose verdict is unknown instead of hiding every GeForce NOW title.
+     */
+    val steamReviewsFailed: Boolean = false,
 )
 
 /** Which providers the list looks at (providerScope.ts): the chips that are on, or both when none is. */
@@ -237,8 +242,11 @@ object LibraryRanking {
         return tiers.maxOrNull()
     }
 
-    /** Whether a verdict for [title] may still arrive: a looked-at Steam id with no answer yet. */
+    /**
+     * Whether a verdict for [title] may still arrive, or never will because Steam did not answer: a
+     * looked-at Steam id with no answer yet, while a fetch runs or after one failed.
+     */
     fun ratingPending(title: CatalogTitle, extras: LibraryExtras, scope: ProviderScope): Boolean =
-        extras.steamReviewsLoading && scope.gfn &&
+        (extras.steamReviewsLoading || extras.steamReviewsFailed) && scope.gfn &&
             title.gfn?.variants.orEmpty().any { v -> v.steamAppId?.let { it !in extras.steamReviews } == true }
 }

@@ -210,6 +210,22 @@ class StoreFiltersTest {
     }
 
     @Test
+    fun aFailedSteamFetchDoesNotEmptyTheListUnderTheRatingFloor() {
+        val titles = listOf(steam("c", "C"), steam("d", "D"), xbox("a", "A"))
+        val extras = LibraryExtras(
+            xboxRatings = mapOf("A" to RatingInfo(3.0, 200)),
+            steamReviewsLoading = false,
+            steamReviewsFailed = true,
+        )
+        val filters = store.copy(ratingStep = 3)
+        // Steam never answered: its titles are kept (unknown), only the Xbox one with a known low verdict goes.
+        assertEquals(listOf("c", "d"), build(titles, filters, extras))
+        // Once the answers are in (not failed any more) a title without a verdict is out again.
+        val answered = extras.copy(steamReviewsFailed = false, steamReviews = mapOf("9c" to SteamReviewSummary(0, 0), "9d" to SteamReviewSummary(0, 0)))
+        assertEquals(emptyList<String>(), build(titles, filters, answered))
+    }
+
+    @Test
     fun wishlistAndFavoriteSwitchesStillFilter() {
         val titles = listOf(xbox("a", "A"), xbox("b", "B"))
         val wish = listOf(WishlistEntry(key = "b", title = "B", addedAt = 1))

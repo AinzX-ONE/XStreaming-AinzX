@@ -283,6 +283,7 @@ internal fun LibraryScreen(
             ratingPosition = ratingStep,
             onRating = { ratingStep = it },
             ratingLoading = extras.steamReviewsLoading,
+            ratingFailed = extras.steamReviewsFailed,
             resultCount = items.size,
             // Favorites and Wishlist are pills of their own: Reset leaves them as they are.
             onReset = {

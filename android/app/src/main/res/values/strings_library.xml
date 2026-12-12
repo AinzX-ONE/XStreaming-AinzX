@@ -67,6 +67,7 @@
     <string name="library_filter_rating_or_better">%1$s or better</string>
     <string name="library_filter_rating_note">Steam\'s review verdicts. Xbox star ratings are converted to the same scale. Titles without enough reviews are hidden.</string>
     <string name="library_filter_rating_loading">Fetching Steam reviews…</string>
+    <string name="library_filter_rating_failed">Could not get Steam reviews. Titles without a rating are shown anyway.</string>
     <string name="library_rating_overwhelmingly_positive">Overwhelmingly Positive</string>
     <string name="library_rating_very_positive">Very Positive</string>
     <string name="library_rating_positive">Positive</string>

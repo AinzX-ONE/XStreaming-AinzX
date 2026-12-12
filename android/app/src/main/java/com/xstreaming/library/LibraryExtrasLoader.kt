@@ -269,8 +269,8 @@ class LibraryExtrasLoader(
 
     /**
      * Steam review totals for [appIds], asked for only while the Store's rating filter is on: one
-     * request per app, a few at a time, from the front of the list (the order the Store shows),
-     * with a budget per app run and a stop at the first sign of throttling. What came back is kept
+     * up to [SteamReviewClient.BATCH_SIZE] apps per request, from the front of the list (the order
+     * the Store shows), with a budget per run and a stop at the first sign of throttling. What came back is kept
      * for a day. Titles still waiting are shown rather than hidden while this runs
      * ([LibraryExtras.steamReviewsLoading]).
      */
@@ -295,12 +295,14 @@ class LibraryExtrasLoader(
                     if (todo.isEmpty()) break
                     mutableState.update { it.copy(steamReviewsLoading = true) }
                     var gaveUp = false
+                    var answeredAny = false
                     for (chunk in todo.chunked(REVIEW_CHUNK)) {
                         val fetched = runCatching { SteamReviewClient.fetch(chunk) }
                             .getOrDefault(SteamReviewFetch(emptyMap(), gaveUp = true))
                         reviewBudget -= chunk.size
                         if (fetched.summaries.isNotEmpty()) {
-                            mutableState.update { it.copy(steamReviews = it.steamReviews + fetched.summaries) }
+                            answeredAny = true
+                            mutableState.update { it.copy(steamReviews = it.steamReviews + fetched.summaries, steamReviewsFailed = false) }
                             saveReviewCache(mutableState.value.steamReviews)
                         }
                         if (fetched.gaveUp) {
@@ -310,6 +312,8 @@ class LibraryExtrasLoader(
                     }
                     if (gaveUp) {
                         reviewRetryAt = now() + REVIEW_RETRY_COOLDOWN_MS
+                        // Nothing came back at all: say so, so the rating filter does not hide every title.
+                        if (!answeredAny) mutableState.update { it.copy(steamReviewsFailed = true) }
                         break
                     }
                 }
@@ -501,9 +505,9 @@ class LibraryExtrasLoader(
         /** Additive key: Steam review totals for the Store's rating filter. */
         const val REVIEWS_KEY = "user.steam.reviews"
         private const val REVIEWS_TTL_MS = 12L * 60 * 60 * 1000
-        private const val REVIEW_BUDGET = 1500
-        private const val REVIEW_PASS_MAX = 600
-        private const val REVIEW_CHUNK = 24
+        private const val REVIEW_BUDGET = 6000
+        private const val REVIEW_PASS_MAX = 1000
+        private const val REVIEW_CHUNK = 100
         private const val REVIEW_RETRY_COOLDOWN_MS = 2L * 60 * 1000
         const val GFN_POPULAR = "popular"
         const val GFN_NEWEST = "newest"

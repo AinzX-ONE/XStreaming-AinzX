@@ -64,6 +64,7 @@
     <string name="library_filter_rating_or_better">%1$s以上</string>
     <string name="library_filter_rating_note">Steamのレビュー評価が基準です。XboxのユーザーレビューはSteamの好評率に換算しています。レビューが少ないタイトルは除かれます。</string>
     <string name="library_filter_rating_loading">Steamのレビューを取得中…</string>
+    <string name="library_filter_rating_failed">評価を取得できませんでした。評価が未取得のタイトルも表示しています</string>
     <string name="library_rating_overwhelmingly_positive">圧倒的に好評</string>
     <string name="library_rating_very_positive">非常に好評</string>
     <string name="library_rating_positive">好評</string>

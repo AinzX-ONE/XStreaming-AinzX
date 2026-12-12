@@ -65,6 +65,7 @@ internal fun LibraryFilterSheet(
     ratingPosition: Int,
     onRating: (Int) -> Unit,
     ratingLoading: Boolean,
+    ratingFailed: Boolean,
     resultCount: Int,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -132,7 +133,7 @@ internal fun LibraryFilterSheet(
                     onChange = onCatalog,
                 )
                 PriceSliderBlock(priceScale, pricePosition, onPrice)
-                RatingSliderBlock(ratingPosition, onRating, ratingLoading)
+                RatingSliderBlock(ratingPosition, onRating, ratingLoading, ratingFailed)
 
                 Button(
                     onClick = onDismiss,
@@ -215,7 +216,7 @@ private fun PriceSliderBlock(scale: PriceScale, position: Int, onChange: (Int) -
 }
 
 @Composable
-private fun RatingSliderBlock(position: Int, onChange: (Int) -> Unit, loading: Boolean) {
+private fun RatingSliderBlock(position: Int, onChange: (Int) -> Unit, loading: Boolean, failed: Boolean) {
     val tier = RatingFloor.at(position)
     val value = when {
         tier == null -> stringResource(R.string.library_filter_any)
@@ -231,7 +232,13 @@ private fun RatingSliderBlock(position: Int, onChange: (Int) -> Unit, loading: B
         startLabel = stringResource(R.string.library_filter_any),
         endLabel = ratingTierLabel(RatingTier.OVERWHELMINGLY_POSITIVE),
         hint = if (position > 0) {
-            stringResource(if (loading) R.string.library_filter_rating_loading else R.string.library_filter_rating_note)
+            stringResource(
+                when {
+                    loading -> R.string.library_filter_rating_loading
+                    failed -> R.string.library_filter_rating_failed
+                    else -> R.string.library_filter_rating_note
+                },
+            )
         } else {
             null
         },
