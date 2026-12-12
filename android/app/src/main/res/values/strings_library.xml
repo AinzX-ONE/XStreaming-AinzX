@@ -77,4 +77,12 @@
     <string name="library_rating_negative">Negative</string>
     <string name="library_rating_very_negative">Very Negative</string>
     <string name="library_rating_overwhelmingly_negative">Overwhelmingly Negative</string>
+    <string name="library_filter_playable">Playable with my plan only</string>
+    <string name="library_filter_playable_note">Hides GeForce NOW titles that need more than your plan (%1$s).</string>
+    <string name="library_filter_playable_unknown">Could not read your plan.</string>
+    <string name="gfn_plan_free">Free</string>
+    <string name="gfn_plan_performance">Performance</string>
+    <string name="gfn_plan_ultimate">Ultimate</string>
+    <string name="gfn_plan_unknown">Unknown</string>
+    <string name="library_premium_badge">Paid members only</string>
 </resources>

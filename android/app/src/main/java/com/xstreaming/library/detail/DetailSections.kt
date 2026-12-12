@@ -1,5 +1,17 @@
 package com.xstreaming.library.detail
 
+import com.xstreaming.library.gfnPlanNameRes
+import com.xstreaming.catalog.GfnTier
+import com.xstreaming.catalog.GfnPlayType
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -241,4 +253,78 @@ internal fun WrapRow(
             }
         }
     }
+}
+
+/** A chip with a small leading icon (the premium lock). */
+@Composable
+internal fun DetailIconChip(text: String, icon: ImageVector, color: Color) {
+    Row(
+        Modifier
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(13.dp))
+        Text(text, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * GeForce NOW: Install to Play / Ready to Play, the paid plan it needs (a gold chip), one short
+ * line about how it starts, and a warning when the account's plan is known and too low.
+ */
+@Composable
+internal fun GfnAccessSection(info: GfnAccessInfo, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        WrapRow(horizontalSpacing = 8.dp, verticalSpacing = 6.dp) {
+            when (info.playType) {
+                GfnPlayType.INSTALL_TO_PLAY ->
+                    DetailChip(stringResource(R.string.detail_gfn_install_to_play), Palette.accent, Palette.accent.copy(alpha = 0.14f))
+                GfnPlayType.READY_TO_PLAY ->
+                    DetailChip(stringResource(R.string.detail_gfn_ready_to_play), Palette.Provider.gfn, Palette.Provider.gfn.copy(alpha = 0.14f))
+                null -> Unit
+            }
+            info.tier?.takeIf { it.premium }?.let { tier ->
+                DetailIconChip(
+                    stringResource(R.string.detail_gfn_tier_chip, stringResource(gfnTierNameRes(tier))),
+                    Icons.Filled.Lock,
+                    Palette.warning,
+                )
+            }
+        }
+        when (info.playType) {
+            GfnPlayType.INSTALL_TO_PLAY -> Text(stringResource(R.string.detail_gfn_install_note), color = Palette.textSoft, fontSize = 12.5.sp)
+            GfnPlayType.READY_TO_PLAY -> Text(stringResource(R.string.detail_gfn_ready_note), color = Palette.textSoft, fontSize = 12.5.sp)
+            null -> Unit
+        }
+        info.missing?.let { missing ->
+            val shape = RoundedCornerShape(12.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Palette.warning.copy(alpha = 0.6f), shape)
+                    .background(Palette.warning.copy(alpha = 0.1f), shape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    stringResource(R.string.detail_gfn_plan_required, stringResource(gfnTierNameRes(missing))),
+                    color = Palette.warning,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    stringResource(R.string.detail_gfn_current_plan, stringResource(gfnPlanNameRes(info.plan))),
+                    color = Palette.textSoft,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun gfnTierNameRes(tier: GfnTier): Int = when (tier) {
+    GfnTier.FREE -> R.string.gfn_plan_free
+    GfnTier.PERFORMANCE -> R.string.gfn_plan_performance
+    GfnTier.ULTIMATE -> R.string.gfn_plan_ultimate
 }

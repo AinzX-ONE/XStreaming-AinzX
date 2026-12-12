@@ -52,6 +52,8 @@ data class GfnSubscriptionInfo(
     val membershipTier: String,
     val remainingHours: Double,
     val isUnlimited: Boolean,
+    /** The tier exactly as the API sent it; null when the key was missing ([membershipTier] then reads "FREE"). */
+    val membershipTierRaw: String? = null,
 )
 
 /**
@@ -251,6 +253,7 @@ object GfnCloudMatchApi {
                 membershipTier = stringOrNull(json, "membershipTier") ?: "FREE",
                 remainingHours = remaining / 60.0,
                 isUnlimited = stringOrNull(json, "subType") == "UNLIMITED",
+                membershipTierRaw = stringOrNull(json, "membershipTier"),
             )
         } catch (e: CancellationException) {
             throw e

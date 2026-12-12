@@ -22,6 +22,10 @@ data class GfnGame(
     val subscription: String? = null,
     /** GFN's app-level uuid (for details lookups), when known. */
     val appId: String? = null,
+    /** Install to Play or Ready to Play; null when unknown (a catalog cached before this was kept). */
+    val playType: GfnPlayType? = null,
+    /** The lowest membership that plays it; null when unknown, [GfnTier.FREE] when none is needed. */
+    val minTier: GfnTier? = null,
 ) {
     companion object {
         fun fromMap(map: Map<*, *>): GfnGame? {
@@ -39,6 +43,8 @@ data class GfnGame(
                 owned = map["owned"] as? Boolean,
                 subscription = map["subscription"] as? String,
                 appId = map["appId"] as? String,
+                playType = GfnPlayType.of(map["playType"] as? String),
+                minTier = GfnTier.of(map["minTier"] as? String),
             )
         }
 
@@ -78,6 +84,8 @@ fun mergeOwnedGames(catalog: List<GfnGame>, owned: List<GfnGame>): List<GfnGame>
                 appId = g.appId ?: match.appId,
                 subscription = match.subscription ?: g.subscription,
                 steamAppId = g.steamAppId ?: match.steamAppId,
+                playType = g.playType ?: match.playType,
+                minTier = g.minTier ?: match.minTier,
             )
         }
     }

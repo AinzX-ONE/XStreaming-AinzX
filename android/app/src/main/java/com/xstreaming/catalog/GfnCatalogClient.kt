@@ -224,6 +224,7 @@ object GfnCatalogClient {
         appId: String?,
         subscription: String? = null,
         steamAppId: String? = null,
+        access: GameAccess = GameAccess.UNKNOWN,
     ): Map<String, Any?> {
         val map = LinkedHashMap<String, Any?>()
         map["id"] = id
@@ -239,7 +240,31 @@ object GfnCatalogClient {
         if (appId != null) map["appId"] = appId
         if (subscription != null) map["subscription"] = subscription
         if (steamAppId != null) map["steamAppId"] = steamAppId
+        // Additive keys: a cache written before they existed simply lacks them (read as unknown).
+        access.playType?.let { map["playType"] = it.name }
+        access.minTier?.let { map["minTier"] = it.name }
         return map
+    }
+
+    /** What an app's `gfn` selection says about how it is started and which plan it needs. */
+    internal data class GameAccess(val playType: GfnPlayType?, val minTier: GfnTier?) {
+        companion object {
+            val UNKNOWN = GameAccess(null, null)
+
+            /**
+             * [gfn] is the app-level `gfn { ... }` map. The tier is only known when the key came back
+             * (null then means "no paid plan needed"); a selection that was not asked for leaves it unknown.
+             */
+            fun of(gfn: Map<String, Any?>?): GameAccess {
+                if (gfn == null) return UNKNOWN
+                val tier = if (gfn.containsKey("minimumMembershipTierLabel")) {
+                    GfnTier.ofLabel(gfn["minimumMembershipTierLabel"] as? String)
+                } else {
+                    null
+                }
+                return GameAccess(GfnPlayType.of(gfn["playType"] as? String), tier)
+            }
+        }
     }
 
     // Port of toOwnedGames: one GfnGame per distinct numeric store variant
@@ -259,10 +284,11 @@ object GfnCatalogClient {
         val usable = if (ownedVariants.isNotEmpty()) ownedVariants else launchable
         val image = firstImage(app["images"] as? Map<String, Any?>)
         val resolvedAppId = if (!appId.isNullOrEmpty() && !isNumeric(appId)) appId else null
+        val access = GameAccess.of(app["gfn"] as? Map<String, Any?>)
 
         if (usable.isEmpty()) {
             val id = if (isNumeric(appId)) appId!! else (appId ?: title)
-            return listOf(gfnGame(id, title, "GFN", image, true, resolvedAppId))
+            return listOf(gfnGame(id, title, "GFN", image, true, resolvedAppId, access = access))
         }
 
         val seen = HashSet<String>()
@@ -274,7 +300,7 @@ object GfnCatalogClient {
             if (!seen.add(key)) continue
             val steamAppId = if (store.uppercase() == "STEAM") steamAppIdFromUrl(variantStoreUrl(variant)) else null
             result.add(
-                gfnGame(id, title, store, image, true, resolvedAppId, variantSubscription(variant), steamAppId),
+                gfnGame(id, title, store, image, true, resolvedAppId, variantSubscription(variant), steamAppId, access),
             )
         }
         return result
@@ -294,11 +320,12 @@ object GfnCatalogClient {
         val image = firstImage(app["images"] as? Map<String, Any?>)
         val resolvedAppId = if (!appId.isNullOrEmpty() && !isNumeric(appId)) appId else null
         val confirmedPlayable = isConfirmedPlayable(app["gfn"] as? Map<String, Any?>)
+        val access = GameAccess.of(app["gfn"] as? Map<String, Any?>)
 
         if (usable.isEmpty()) {
             val id = if (isNumeric(appId)) appId!! else (appId ?: title)
             val owned = if (confirmedPlayable) true else null
-            return listOf(gfnGame(id, title, "GFN", image, owned, resolvedAppId))
+            return listOf(gfnGame(id, title, "GFN", image, owned, resolvedAppId, access = access))
         }
 
         val seen = HashSet<String>()
@@ -318,7 +345,7 @@ object GfnCatalogClient {
             }
             val steamAppId = if (store.uppercase() == "STEAM") steamAppIdFromUrl(variantStoreUrl(variant)) else null
             result.add(
-                gfnGame(id, title, store, image, owned, resolvedAppId, variantSubscription(variant), steamAppId),
+                gfnGame(id, title, store, image, owned, resolvedAppId, variantSubscription(variant), steamAppId, access),
             )
         }
         return result
@@ -333,7 +360,11 @@ object GfnCatalogClient {
     private val LIBRARY_FILTER = mapOf(
         "variants" to mapOf("gfn" to mapOf("library" to mapOf("status" to mapOf("notEquals" to "NOT_OWNED")))),
     )
-    private const val LIBRARY_QUERY = """query GetLibraryApps(
+    // The extended selection also asks how each title starts and which plan it needs; if NVIDIA
+    // refuses it the original one is used (see [libraryGate]), so the library can never break on it.
+    private fun libraryQuery(extended: Boolean): String {
+        val gameFields = if (extended) "gfn { playType minimumMembershipTierLabel }" else ""
+        return """query GetLibraryApps(
   ${'$'}vpcId: String!,
   ${'$'}locale: String!,
   ${'$'}sortString: String!,
@@ -354,6 +385,7 @@ object GfnCatalogClient {
       id
       title
       images { HERO_IMAGE TV_BANNER KEY_ART GAME_BOX_ART }
+      $gameFields
       variants {
         id
         appStore
@@ -363,11 +395,38 @@ object GfnCatalogClient {
     }
   }
 }"""
+    }
+
+    private val libraryGate = GfnCatalogFieldDiag.Gate()
 
     data class LibraryPage(val items: List<Map<String, Any?>>, val hasNextPage: Boolean, val endCursor: String)
 
-    @Suppress("UNCHECKED_CAST")
+    /**
+     * One library page: the extended selection first (unless it was refused before), then the
+     * original one. An extended answer counts as refused when it is a failure or GraphQL errors
+     * without app data; the original answer is final, as it always was.
+     */
     private fun fetchLibraryPage(token: String, vpcId: String, locale: String, cursor: String): LibraryPage? {
+        if (!libraryGate.extendedRefused) {
+            val extended = fetchLibraryPageWith(libraryQuery(extended = true), strict = true, token, vpcId, locale, cursor)
+            if (extended != null) return extended
+            val plain = fetchLibraryPageWith(libraryQuery(extended = false), strict = false, token, vpcId, locale, cursor)
+            // The original worked where the extended one did not: the extra fields are the problem.
+            if (plain != null) libraryGate.extendedRefused = true
+            return plain
+        }
+        return fetchLibraryPageWith(libraryQuery(extended = false), strict = false, token, vpcId, locale, cursor)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun fetchLibraryPageWith(
+        query: String,
+        strict: Boolean,
+        token: String,
+        vpcId: String,
+        locale: String,
+        cursor: String,
+    ): LibraryPage? {
         return try {
             val variables = mapOf(
                 "vpcId" to vpcId,
@@ -377,13 +436,15 @@ object GfnCatalogClient {
                 "cursor" to cursor,
                 "filters" to LIBRARY_FILTER,
             )
-            val request = graphqlRequest(token, LIBRARY_QUERY, variables)
+            val request = graphqlRequest(token, query, variables)
             httpClient(GRAPHQL_TIMEOUT_SECONDS).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val body = response.body?.string() ?: return null
                 val parsed = parseJsonObject(body) ?: return null
                 val data = parsed["data"] as? Map<String, Any?>
                 val apps = data?.get("apps") as? Map<String, Any?>
+                // A validation error can arrive as a 200 with `errors` and no data.
+                if (strict && GfnCatalogFieldDiag.needsFallback(parsed)) return null
                 val items = (apps?.get("items") as? List<Map<String, Any?>>) ?: emptyList()
                 val pageInfo = apps?.get("pageInfo") as? Map<String, Any?>
                 LibraryPage(

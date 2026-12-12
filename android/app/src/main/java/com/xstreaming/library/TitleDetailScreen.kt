@@ -45,6 +45,7 @@ import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.rememberIsTelevision
 import com.xstreaming.core.ui.requestFocusSafely
 import com.xstreaming.library.detail.DetailActions
+import com.xstreaming.library.detail.GfnAccessInfo
 import com.xstreaming.library.detail.DetailMedia
 import com.xstreaming.library.detail.DetailModel
 import com.xstreaming.library.detail.DetailPhone
@@ -102,6 +103,8 @@ internal fun TitleDetailScreen(
     val catalogState by container.catalog.state.collectAsState()
     val revision by library.revision.collectAsState()
     val gfnAccount by container.auth.gfn.collectAsState()
+    val gfnPlan by library.gfnPlan.plan.collectAsState()
+    LaunchedEffect(gfnAccount) { library.gfnPlan.load(gfnAccount is GfnAccountState.SignedIn) }
     val extras by library.extras.state.collectAsState()
 
     val catalogTitle: CatalogTitle? = remember(catalogState, titleKey) { container.catalog.find(titleKey) }
@@ -285,6 +288,7 @@ internal fun TitleDetailScreen(
         genresLine = title.genres.take(3).joinToString(" · ").takeIf { it.isNotEmpty() },
         priceBar = priceBar,
         chips = chips,
+        gfnAccess = GfnAccessInfo.of(title, gfnPlan),
         texts = texts,
         features = details?.capabilities.orEmpty(),
         providers = ProviderModel(

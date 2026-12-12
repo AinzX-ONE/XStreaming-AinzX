@@ -1,6 +1,7 @@
 package com.xstreaming.library
 
 import com.xstreaming.catalog.CatalogTitle
+import com.xstreaming.catalog.GfnPlan
 import com.xstreaming.catalog.isOwned
 import java.text.Collator
 
@@ -51,10 +52,17 @@ data class LibraryFilters(
     val priceCurrency: String = "",
     /** Store side: the [RatingFloor] position (0 = any verdict). */
     val ratingStep: Int = 0,
+    /** Store side: hide GeForce NOW titles that need a higher plan than [gfnPlan]. */
+    val playableOnly: Boolean = false,
+    /** The account's GeForce NOW plan for [playableOnly]; unknown hides nothing. */
+    val gfnPlan: GfnPlan = GfnPlan.UNKNOWN,
     val sort: SortMode = defaultSort(mode),
 ) {
     val priceActive: Boolean get() = priceLimit != null
     val ratingActive: Boolean get() = ratingStep > 0
+
+    /** The plan filter does something only once the plan is known. */
+    val playableActive: Boolean get() = playableOnly && gfnPlan.known
 }
 
 object LibraryList {
@@ -109,6 +117,10 @@ object LibraryList {
         list = list.filter { owned(it.title) == ownedMode }
         if (!ownedMode && filters.catalog && scope.catalogAvailable) {
             list = list.filter { LibraryRanking.inGamePass(it.title, extras, scope) }
+        }
+
+        if (!ownedMode && filters.playableActive) {
+            list = list.filter { !GfnAccessRules.lockedByPlan(it.title, filters.gfnPlan, scope) }
         }
 
         if (!ownedMode && filters.priceActive) {

@@ -99,6 +99,8 @@ private fun GfnGame.toVariant(owned: Boolean) = GfnVariant(
     gfnAppId = appId,
     imageUrl = imageUrl,
     publisher = publisher,
+    playType = playType,
+    minTier = minTier,
 )
 
 private fun details(item: Map<String, Any?>): Map<*, *>? = item["details"] as? Map<*, *>

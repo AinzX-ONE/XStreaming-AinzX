@@ -91,6 +91,7 @@ internal fun DetailPhone(
                 Spacer(Modifier.height(0.dp))
                 PriceBarRow(model.priceBar)
                 RatingChips(model.chips)
+                model.gfnAccess?.let { GfnAccessSection(it) }
                 model.texts.description?.let {
                     DescriptionBlock(
                         text = it,

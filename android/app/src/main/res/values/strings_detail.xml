@@ -22,4 +22,11 @@
     <string name="detail_feat_achievements">Achievements</string>
     <string name="detail_feat_cloudsaves">Cloud saves</string>
     <string name="detail_screenshot_page" translatable="false">%1$d / %2$d</string>
+    <string name="detail_gfn_install_to_play">Install to Play</string>
+    <string name="detail_gfn_ready_to_play">Ready to Play</string>
+    <string name="detail_gfn_install_note">Needs to be installed the first time.</string>
+    <string name="detail_gfn_ready_note">Ready to play right away.</string>
+    <string name="detail_gfn_tier_chip">For %1$s members</string>
+    <string name="detail_gfn_plan_required">%1$s plan or higher required</string>
+    <string name="detail_gfn_current_plan">Your plan: %1$s</string>
 </resources>

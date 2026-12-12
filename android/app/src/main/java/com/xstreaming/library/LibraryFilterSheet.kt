@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.xstreaming.R
+import com.xstreaming.catalog.GfnPlan
 import com.xstreaming.chart.StorePrice
 import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.sliderKeys
@@ -66,6 +67,10 @@ internal fun LibraryFilterSheet(
     onRating: (Int) -> Unit,
     ratingLoading: Boolean,
     ratingFailed: Boolean,
+    playableVisible: Boolean,
+    playableOnly: Boolean,
+    onPlayableOnly: (Boolean) -> Unit,
+    plan: GfnPlan,
     resultCount: Int,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
@@ -134,6 +139,20 @@ internal fun LibraryFilterSheet(
                 )
                 PriceSliderBlock(priceScale, pricePosition, onPrice)
                 RatingSliderBlock(ratingPosition, onRating, ratingLoading, ratingFailed)
+                if (playableVisible) {
+                    SwitchRow(
+                        title = stringResource(R.string.library_filter_playable),
+                        subtitle = if (plan.known) {
+                            stringResource(R.string.library_filter_playable_note, stringResource(gfnPlanNameRes(plan)))
+                        } else {
+                            stringResource(R.string.library_filter_playable_unknown)
+                        },
+                        subtitleColor = Palette.textDim,
+                        checked = playableOnly && plan.known,
+                        enabled = plan.known,
+                        onChange = onPlayableOnly,
+                    )
+                }
 
                 Button(
                     onClick = onDismiss,
@@ -316,4 +335,12 @@ private fun SliderBlock(
             Text(hint, color = Palette.textSoft, fontSize = 11.sp)
         }
     }
+}
+
+/** The plan's name as GeForce NOW spells it (the same in every language). */
+internal fun gfnPlanNameRes(plan: GfnPlan): Int = when (plan) {
+    GfnPlan.FREE -> R.string.gfn_plan_free
+    GfnPlan.PERFORMANCE -> R.string.gfn_plan_performance
+    GfnPlan.ULTIMATE -> R.string.gfn_plan_ultimate
+    GfnPlan.UNKNOWN -> R.string.gfn_plan_unknown
 }

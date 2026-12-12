@@ -1,5 +1,10 @@
 package com.xstreaming.library.detail
 
+import com.xstreaming.catalog.CatalogTitle
+import com.xstreaming.library.GfnAccessRules
+import com.xstreaming.catalog.GfnTier
+import com.xstreaming.catalog.GfnPlayType
+import com.xstreaming.catalog.GfnPlan
 import com.xstreaming.R
 import com.xstreaming.catalog.AgeRating
 import com.xstreaming.catalog.MediaImage
@@ -299,4 +304,27 @@ internal object DetailViewer {
 
     /** Whether a horizontal drag of [dx] px is a page swipe (and not a tap with a wobble). */
     fun isSwipe(dx: Float, thresholdPx: Float): Boolean = abs(dx) >= thresholdPx
+}
+
+/**
+ * What the detail says about the GeForce NOW side: how it starts ([playType]), the plan it needs
+ * ([tier]) and, when the account's plan is known and too low, the tier it lacks ([missing]).
+ * Informational only: it never disables Play, because the plan the app read could be wrong.
+ */
+internal data class GfnAccessInfo(
+    val playType: GfnPlayType?,
+    val tier: GfnTier?,
+    val missing: GfnTier?,
+    val plan: GfnPlan,
+) {
+    companion object {
+        /** Null when the title is not on GeForce NOW or the catalog said neither how it starts nor a paid tier. */
+        fun of(title: CatalogTitle, plan: GfnPlan): GfnAccessInfo? {
+            val gfn = title.gfn ?: return null
+            val playType = gfn.playType
+            val tier = gfn.minTier
+            if (playType == null && tier?.premium != true) return null
+            return GfnAccessInfo(playType, tier, GfnAccessRules.missingTier(title, plan), plan)
+        }
+    }
 }

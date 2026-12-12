@@ -40,7 +40,13 @@ data class XcloudEntry(
 data class GfnEntry(
     /** One per linked store (Steam, Epic, Xbox, ...), each launchable on its own. */
     val variants: List<GfnVariant>,
-)
+) {
+    /** How the title starts (one value per app, the same on every variant); null when unknown. */
+    val playType: GfnPlayType? get() = variants.firstNotNullOfOrNull { it.playType }
+
+    /** The lowest plan that plays it: the highest requirement any variant reports; null when unknown. */
+    val minTier: GfnTier? get() = variants.mapNotNull { it.minTier }.maxByOrNull { it.rank }
+}
 
 data class GfnVariant(
     /** Per-store CloudMatch launch id (GfnGame.id in the RN app). */
@@ -56,6 +62,10 @@ data class GfnVariant(
     val gfnAppId: String? = null,
     val imageUrl: String? = null,
     val publisher: String? = null,
+    /** Install to Play / Ready to Play; null when the catalog did not say. */
+    val playType: GfnPlayType? = null,
+    /** The lowest plan that plays it; null when the catalog did not say, [GfnTier.FREE] for no paid plan. */
+    val minTier: GfnTier? = null,
 )
 
 sealed class CatalogState {

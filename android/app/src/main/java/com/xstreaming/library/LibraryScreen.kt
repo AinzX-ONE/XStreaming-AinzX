@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xstreaming.R
+import com.xstreaming.auth.GfnAccountState
 import com.xstreaming.app.AppContainer
 import com.xstreaming.catalog.CatalogState
 import com.xstreaming.catalog.CatalogTitle
@@ -114,6 +115,10 @@ internal fun LibraryScreen(
     val scope = rememberCoroutineScope()
 
     val catalogState by container.catalog.state.collectAsState()
+    // The GeForce NOW plan (read once per sign-in) for the "playable with my plan" filter.
+    val gfnAccount by container.auth.gfn.collectAsState()
+    val gfnPlan by library.gfnPlan.plan.collectAsState()
+    LaunchedEffect(gfnAccount) { library.gfnPlan.load(gfnAccount is GfnAccountState.SignedIn) }
     val revision by library.revision.collectAsState()
 
     // The repository paints its caches on its own; fetch what is stale once per process.
@@ -128,6 +133,7 @@ internal fun LibraryScreen(
     // Store side: the price slider's position (the last one = no limit) and the rating floor's.
     var priceStep by rememberSaveable { mutableStateOf(PriceScale.NO_LIMIT) }
     var ratingStep by rememberSaveable { mutableStateOf(0) }
+    var filterPlayable by rememberSaveable { mutableStateOf(false) }
     var filterSheetOpen by rememberSaveable { mutableStateOf(false) }
     // Each mode keeps the order picked there.
     var sortOwned by rememberSaveable { mutableStateOf(defaultSort(LibraryMode.OWNED).name) }
@@ -222,6 +228,8 @@ internal fun LibraryScreen(
         priceLimit = if (storeMode) priceScale.limit(priceStep) else null,
         priceCurrency = priceScale.currency,
         ratingStep = if (storeMode) ratingStep else 0,
+        playableOnly = storeMode && filterPlayable,
+        gfnPlan = gfnPlan,
         sort = sort,
     )
     val items = remember(titles, filters, favoriteKeys, wishlist, playHistory, extras) {
@@ -284,12 +292,17 @@ internal fun LibraryScreen(
             onRating = { ratingStep = it },
             ratingLoading = extras.steamReviewsLoading,
             ratingFailed = extras.steamReviewsFailed,
+            playableVisible = providerScope.gfn,
+            playableOnly = filterPlayable,
+            onPlayableOnly = { filterPlayable = it },
+            plan = gfnPlan,
             resultCount = items.size,
             // Favorites and Wishlist are pills of their own: Reset leaves them as they are.
             onReset = {
                 filterCatalog = false
                 priceStep = PriceScale.NO_LIMIT
                 ratingStep = 0
+                filterPlayable = false
             },
             onDismiss = { filterSheetOpen = false },
         )
@@ -352,7 +365,8 @@ internal fun LibraryScreen(
                 )
                 // The Library has nothing to filter by price, rating or catalog: the sheet is the Store's.
                 val activeFilters = (if (filterCatalog && providerScope.catalogAvailable) 1 else 0) +
-                    (if (filters.priceActive) 1 else 0) + (if (filters.ratingActive) 1 else 0)
+                    (if (filters.priceActive) 1 else 0) + (if (filters.ratingActive) 1 else 0) +
+                    (if (filters.playableActive && providerScope.gfn) 1 else 0)
                 FilterPill(
                     label = stringResource(R.string.library_filter_more),
                     active = activeFilters > 0,
@@ -645,6 +659,7 @@ private fun TitleGrid(
                     scopeGfn = providerScope.gfn,
                     sale = LibraryRanking.sale(item.title, extras, providerScope, item.wishlistOnly),
                     inGamePass = LibraryRanking.inGamePass(item.title, extras, providerScope),
+                    premiumOnly = GfnAccessRules.premiumOnly(item.title, providerScope),
                     saved = if (owned) item.key in favoriteKeys else item.key in wishlistKeys,
                     onOpen = { onOpen(item) },
                     onOpenDetail = { onOpenDetail(item) },
@@ -664,6 +679,7 @@ private fun TitleCard(
     scopeGfn: Boolean,
     sale: Sale,
     inGamePass: Boolean,
+    premiumOnly: Boolean,
     saved: Boolean,
     onOpen: () -> Unit,
     onOpenDetail: () -> Unit,
@@ -755,6 +771,7 @@ private fun TitleCard(
                 if (title.gfn != null && scopeGfn) {
                     ProviderBadge("N", Palette.Provider.gfn, title.gfn.variants.any { it.owned }, badge)
                 }
+                if (premiumOnly) PremiumLockBadge(badge)
             }
             if (sale.percent > 0) {
                 SaleBadge(

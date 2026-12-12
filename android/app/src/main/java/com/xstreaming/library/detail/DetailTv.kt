@@ -149,6 +149,7 @@ internal fun DetailTv(
                     }
                     PriceBarRow(model.priceBar)
                     RatingChips(model.chips)
+                    model.gfnAccess?.let { GfnAccessSection(it) }
                     model.texts.description?.let {
                         DescriptionBlock(text = it, expanded = false, collapsedLines = 3, onToggle = null)
                     }

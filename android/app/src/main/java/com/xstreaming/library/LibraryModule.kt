@@ -39,6 +39,9 @@ class Library internal constructor(private val container: AppContainer) {
         appLocale = { container.settings.settings.value.locale },
     )
 
+    /** The signed-in GeForce NOW plan (unknown until read); see [GfnPlanLoader]. */
+    internal val gfnPlan = GfnPlanLoader(container, scope)
+
     /**
      * Bumped whenever favorites, wishlist, play history or a remembered
      * provider change, so the Library grid and the detail screen re-read

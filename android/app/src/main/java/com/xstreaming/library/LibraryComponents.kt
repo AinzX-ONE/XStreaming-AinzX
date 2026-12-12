@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +21,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xstreaming.R
 import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.StreamProvider
 import com.xstreaming.core.ui.tvFocusBold
@@ -105,6 +109,22 @@ internal fun RoundIconButton(
 }
 
 /** The square "X" / "N" provider mark: lit in the service colour when owned there, dimmed otherwise. */
+/** A gold lock for a GeForce NOW title that needs a paid plan (one look for every paid plan). */
+@Composable
+internal fun PremiumLockBadge(size: Dp = 18.dp) {
+    val label = stringResource(R.string.library_premium_badge)
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Palette.warning)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.onAccent, modifier = Modifier.size(size * 0.62f))
+    }
+}
+
 @Composable
 internal fun ProviderBadge(
     letter: String,

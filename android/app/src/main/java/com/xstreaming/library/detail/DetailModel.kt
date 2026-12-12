@@ -45,6 +45,8 @@ internal class DetailModel(
     val genresLine: String?,
     val priceBar: PriceBar,
     val chips: List<RatingChip>,
+    /** How the GeForce NOW side starts and which plan it needs; null when there is nothing to say. */
+    val gfnAccess: GfnAccessInfo? = null,
     val texts: DetailTexts,
     val features: List<String>,
     val providers: ProviderModel,

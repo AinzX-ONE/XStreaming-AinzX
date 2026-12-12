@@ -21,4 +21,11 @@
     <string name="detail_feat_spatial">空間サウンド</string>
     <string name="detail_feat_achievements">実績</string>
     <string name="detail_feat_cloudsaves">クラウドセーブ</string>
+    <string name="detail_gfn_install_to_play">Install to Play</string>
+    <string name="detail_gfn_ready_to_play">Ready to Play</string>
+    <string name="detail_gfn_install_note">初回はインストールが必要です。</string>
+    <string name="detail_gfn_ready_note">すぐに遊べます。</string>
+    <string name="detail_gfn_tier_chip">%1$s会員向け</string>
+    <string name="detail_gfn_plan_required">%1$s以上のプランが必要です</string>
+    <string name="detail_gfn_current_plan">いまのプラン: %1$s</string>
 </resources>
