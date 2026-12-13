@@ -1,5 +1,6 @@
 package com.xstreaming.library.detail
 
+import com.xstreaming.library.GamePassColor
 import com.xstreaming.library.gfnPlanNameRes
 import com.xstreaming.catalog.GfnTier
 import com.xstreaming.catalog.GfnPlayType
@@ -105,8 +106,8 @@ internal fun PriceBarRow(bar: PriceBar, modifier: Modifier = Modifier) {
         if (bar.gamePass) {
             DetailChip(
                 stringResource(R.string.library_included_game_pass),
-                color = Palette.Provider.xbox,
-                background = Palette.Provider.xbox.copy(alpha = 0.16f),
+                color = GamePassColor,
+                background = GamePassColor.copy(alpha = 0.16f),
             )
         }
     }
