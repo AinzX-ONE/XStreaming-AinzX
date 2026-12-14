@@ -446,6 +446,7 @@ internal fun LibraryScreen(
                 else -> TitleGrid(
                     items = items,
                     isTv = isTv,
+                    showSale = storeMode,
                     favoriteKeys = favoriteKeys,
                     wishlistKeys = wishlistKeys,
                     extras = extras,
@@ -607,6 +608,8 @@ private fun CenterMessage(
 private fun TitleGrid(
     items: List<LibraryItem>,
     isTv: Boolean,
+    /** Sale badges belong to the Store; the Library (owned titles) shows none. */
+    showSale: Boolean,
     favoriteKeys: Set<String>,
     wishlistKeys: Set<String>,
     extras: LibraryExtras,
@@ -650,7 +653,11 @@ private fun TitleGrid(
                     isTv = isTv,
                     scopeXcloud = providerScope.xcloud,
                     scopeGfn = providerScope.gfn,
-                    sale = LibraryRanking.sale(item.title, extras, providerScope, item.wishlistOnly),
+                    sale = if (showSale) {
+                        LibraryRanking.sale(item.title, extras, providerScope, item.wishlistOnly)
+                    } else {
+                        Sale(0, null)
+                    },
                     inGamePass = LibraryRanking.inGamePass(item.title, extras, providerScope),
                     premiumOnly = GfnAccessRules.premiumOnly(item.title, providerScope),
                     saved = if (owned) item.key in favoriteKeys else item.key in wishlistKeys,

@@ -296,6 +296,7 @@ internal fun TitleDetailScreen(
             storeOnly = storeOnly,
             preference = preference,
             steamPrices = steamPrices,
+            xcloudPrice = StorePrice.lookup(extras.xboxPrices, xboxProductId),
             gfnExpanded = gfnExpanded,
             shortcutsSupported = shortcutsSupported,
             xboxProductId = refs?.xbox,

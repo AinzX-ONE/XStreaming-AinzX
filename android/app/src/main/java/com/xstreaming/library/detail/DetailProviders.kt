@@ -36,6 +36,7 @@ import com.xstreaming.R
 import com.xstreaming.catalog.CatalogTitle
 import com.xstreaming.catalog.GfnVariant
 import com.xstreaming.catalog.SteamPriceInfo
+import com.xstreaming.chart.PriceInfo
 import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.tvFocusRing
 import com.xstreaming.core.ui.tvFocusRow
@@ -53,6 +54,8 @@ internal class ProviderModel(
     val storeOnly: Boolean,
     val preference: CatalogPreference?,
     val steamPrices: Map<String, SteamPriceInfo>,
+    /** The Microsoft Store price of the title's Xbox product, for the Xbox Cloud row. */
+    val xcloudPrice: PriceInfo? = null,
     val gfnExpanded: Boolean,
     val shortcutsSupported: Boolean,
     /** Store ids of a wishlisted title outside every catalog. */
@@ -109,6 +112,7 @@ internal fun ProviderSection(
                     if (xcloud.hasEntitlement) R.string.library_included_game_pass else R.string.library_view_details,
                 ),
                 remembered = preference == CatalogPreference.Xcloud,
+                rowPrice = RowPrice.ofXbox(model.xcloudPrice, xcloud.hasEntitlement),
                 storeUrl = productId.takeIf { it.isNotEmpty() }?.let(TitleLauncher::xboxStoreUrl),
                 onStore = actions.onOpenUrl,
                 onShortcut = if (model.shortcutsSupported) actions.onXcloudShortcut else null,
@@ -199,6 +203,7 @@ private fun ProviderRow(
     trailing: ImageVector,
     onClick: () -> Unit,
     price: SteamPriceInfo? = null,
+    rowPrice: RowPrice? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -217,6 +222,7 @@ private fun ProviderRow(
             Text(name, color = if (lit) Palette.text else Palette.textSoft, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(sub, color = Palette.textSoft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             price?.let { PriceLine(it) }
+            rowPrice?.let { RowPriceLine(it) }
         }
         if (remembered) Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
         RowActions(storeUrl, onStore, onShortcut)
@@ -322,6 +328,34 @@ private fun PriceLine(price: SteamPriceInfo) {
             )
             Text("-${price.discountPercent}%", color = Palette.sale, fontSize = 12.sp)
         }
+    }
+}
+
+/** [PriceLine]'s look for a [RowPrice]: "無料", or the price with its struck-through original and discount. */
+@Composable
+private fun RowPriceLine(price: RowPrice) {
+    val sale = price.discountPercent != null
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (price.free) {
+            Text(
+                stringResource(R.string.detail_free),
+                color = Palette.text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        price.current?.let {
+            Text(
+                it,
+                color = if (sale) Palette.sale else Palette.text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        price.original?.let {
+            Text(it, color = Palette.textDim, fontSize = 12.sp, textDecoration = TextDecoration.LineThrough)
+        }
+        price.discountPercent?.let { Text("-$it%", color = Palette.sale, fontSize = 12.sp) }
     }
 }
 

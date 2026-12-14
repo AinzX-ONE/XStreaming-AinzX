@@ -34,6 +34,28 @@ class DetailLogicTest {
         assertEquals(PlayTarget.ChooseProvider, PlayTarget.resolve(CatalogPreference.Xcloud, available = false))
     }
 
+    // ---- Provider row price ----
+
+    @Test fun xcloudRowShowsTheStorePriceWhileTheTitleIsNotHeld() {
+        val price = RowPrice.ofXbox(PriceInfo(3000.0, 3000.0, "JPY", onSale = false), entitled = false)
+        assertEquals(RowPrice(free = false, current = "¥3,000", original = null, discountPercent = null), price)
+    }
+
+    @Test fun xcloudRowShowsTheSaleWithItsOriginalPriceAndDiscount() {
+        val price = RowPrice.ofXbox(PriceInfo(1500.0, 3000.0, "JPY", onSale = true), entitled = false)
+        assertEquals(RowPrice(free = false, current = "¥1,500", original = "¥3,000", discountPercent = 50), price)
+    }
+
+    @Test fun xcloudRowSaysFreeForAFreeGame() {
+        val price = RowPrice.ofXbox(PriceInfo(0.0, 0.0, "JPY", onSale = false), entitled = false)
+        assertEquals(RowPrice(free = true, current = null, original = null, discountPercent = null), price)
+    }
+
+    @Test fun xcloudRowShowsNoPriceWhenHeldOrUnpriced() {
+        assertNull(RowPrice.ofXbox(PriceInfo(3000.0, 3000.0, "JPY", onSale = false), entitled = true))
+        assertNull(RowPrice.ofXbox(null, entitled = false))
+    }
+
     // ---- Slideshow ----
 
     @Test fun slidesWrapAround() {

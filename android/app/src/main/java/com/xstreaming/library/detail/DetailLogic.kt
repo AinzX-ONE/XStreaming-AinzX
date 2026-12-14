@@ -179,6 +179,37 @@ internal data class PriceBar(
     }
 }
 
+/**
+ * A price under a provider row of the detail's "Play on" list: free, or a price with its sale
+ * state. Same look as GeForce NOW's Steam price line.
+ */
+internal data class RowPrice(
+    val free: Boolean,
+    val current: String?,
+    val original: String?,
+    val discountPercent: Int?,
+) {
+    companion object {
+        /**
+         * The Microsoft Store price of the Xbox product for the Xbox Cloud row. Like GeForce NOW's
+         * row, it is shown only while the account does not hold the title ([entitled]: owned or
+         * included with Game Pass, where the row already says so), and nothing shows when the
+         * store gave no price.
+         */
+        fun ofXbox(info: PriceInfo?, entitled: Boolean): RowPrice? {
+            if (info == null || entitled) return null
+            if (info.listPrice <= 0.0) return RowPrice(free = true, current = null, original = null, discountPercent = null)
+            val sale = StorePrice.isSaleForDisplay(info)
+            return RowPrice(
+                free = false,
+                current = StorePrice.formatPrice(info.listPrice, info.currencyCode),
+                original = if (sale) StorePrice.formatPrice(info.msrp, info.currencyCode) else null,
+                discountPercent = if (sale) StorePrice.discountPercent(info) else null,
+            )
+        }
+    }
+}
+
 /** A rating chip's text and tone. */
 internal data class RatingChip(val kind: Kind, val text: String, val tone: Tone = Tone.Neutral) {
     enum class Kind { Xbox, Steam, Age }
