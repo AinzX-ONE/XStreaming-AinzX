@@ -70,19 +70,20 @@ internal fun SaleBadge(sale: Sale, big: Boolean, modifier: Modifier = Modifier) 
     }
 }
 
-/** A ticket on a 24 x 24 grid: a rounded body with a notch cut out of each side. */
-private const val TICKET_PATH = "M4 6h16a1 1 0 0 1 1 1v3a2 2 0 0 0 0 4v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a2 2 0 0 0 0-4V7a1 1 0 0 1 1-1z"
+/** An open book on a 24 x 24 grid: two facing pages that curve down to the spine. */
+private const val BOOK_PATH = "M12 6.6C10.3 5.4 7.5 4.8 3.5 5v12.4c3.6-.2 6.4.4 8.5 1.8 2.1-1.4 4.9-2 8.5-1.8V5c-4-.2-6.8.4-8.5 1.6z"
 
-/** The three perforation dashes of the ticket (x = 14.5, from y to y). */
-private val TICKET_DASHES = listOf(7.5f to 9.1f, 11.2f to 12.8f, 14.9f to 16.5f)
+/** The spine of the book (x = 12, from y to y), drawn in the badge colour so it reads as a cut-out. */
+private const val BOOK_SPINE_FROM = 7f
+private const val BOOK_SPINE_TO = 18.6f
 
 /**
- * The mark after the Xbox badge for a title included with Game Pass (LibraryView's CatalogMark): a
- * ticket on a cyan square, so it reads differently from the Xbox green "X" next to it.
+ * The mark after the Xbox badge for a title included with Game Pass (LibraryView's CatalogMark): an
+ * open book (the catalog) on a cyan square, so it reads differently from the Xbox green "X" next to it.
  */
 @Composable
 internal fun GamePassMark(label: String, size: Dp = 18.dp) {
-    val ticket = remember { PathParser().parsePathString(TICKET_PATH).toPath() }
+    val book = remember { PathParser().parsePathString(BOOK_PATH).toPath() }
     Box(
         modifier = Modifier
             .size(size)
@@ -94,11 +95,9 @@ internal fun GamePassMark(label: String, size: Dp = 18.dp) {
         Canvas(Modifier.size(size * 0.68f)) {
             val unit = this.size.minDimension / 24f
             scale(unit, unit, pivot = Offset.Zero) {
-                drawPath(ticket, Palette.onAccent)
-                // Cut-outs: the perforation is the badge colour drawn over the ticket.
-                TICKET_DASHES.forEach { (from, to) ->
-                    drawLine(GamePassColor, Offset(14.5f, from), Offset(14.5f, to), strokeWidth = 1.5f, cap = StrokeCap.Round)
-                }
+                drawPath(book, Palette.onAccent)
+                // The spine is the badge colour drawn over the book; wide enough to show at 18dp.
+                drawLine(GamePassColor, Offset(12f, BOOK_SPINE_FROM), Offset(12f, BOOK_SPINE_TO), strokeWidth = 1.8f, cap = StrokeCap.Round)
             }
         }
     }
