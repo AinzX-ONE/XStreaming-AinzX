@@ -2,8 +2,25 @@ package com.xstreaming.settings.ui
 
 import android.content.Context
 import android.webkit.CookieManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,24 +29,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xstreaming.R
+import com.xstreaming.core.ui.Palette
 import com.xstreaming.settings.AccountDisplay
 import com.xstreaming.settings.GfnDeviceAuthClient
+import com.xstreaming.settings.SavedXboxProfile
+import com.xstreaming.settings.XboxProfileManager
 import com.xstreaming.settings.XboxTokenStore
 import com.xstreaming.settings.clearXcloudSessionData
 import com.xstreaming.settings.getGfnAccountStatus
 import com.xstreaming.settings.getXboxAccountStatus
 
-// A section header -- mirrors SettingsView.tsx's own SectionLabel exactly:
-// uppercase, bold, letter-spaced, muted (not accent-colored: this is a
-// quiet group heading, not something to draw the eye away from the rows
-// underneath it).
 @Composable
 fun SectionLabel(title: String) {
     Text(
@@ -44,10 +64,6 @@ fun SectionLabel(title: String) {
     )
 }
 
-// Mirrors SettingsView.tsx's signedInText(): "Current user: <name>" with
-// " · <plan>" appended when there's a plan to show, or null (meaning the
-// caller falls back to its own plain "signed in" string) when there's no
-// name to show at all.
 @Composable
 private fun signedInText(userName: String?, plan: String?): String? {
     if (userName.isNullOrEmpty()) {
@@ -57,13 +73,6 @@ private fun signedInText(userName: String?, plan: String?): String? {
     return if (!plan.isNullOrEmpty()) "$current: $userName · $plan" else "$current: $userName"
 }
 
-/**
- * A Warning-titled Confirm/Cancel dialog -- the shape both
- * handleGfnAccountPress() and handleXcloudAccountPress() use in
- * useSettingsScreen.ts for their own sign-out confirm, differing only in
- * the body text (GfnSignOutConfirm vs. the generic "Do you want to log
- * out?" Xbox reuses).
- */
 @Composable
 private fun WarningConfirmDialog(text: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -79,21 +88,6 @@ private fun WarningConfirmDialog(text: String, onConfirm: () -> Unit, onDismiss:
     )
 }
 
-/**
- * GFN account status row -- see AccountStatus.kt (Kotlin port of
- * useSettingsScreen.ts's gfnSignedIn/gfnAccount computation) for what this
- * shows. GFN actually signs in/out natively (GfnDeviceAuthClient/
- * GfnSignInDialog), so tapping drives that flow directly, same as
- * useSettingsScreen.ts's handleGfnAccountPress(): signed in -> a confirm
- * dialog before signing out; signed out -> the interactive sign-in dialog.
- * Placed under the GFN lane, matching SettingsView.tsx's own layout (its
- * GfnAccountTitle row only appears in the 'gfn' lane).
- *
- * [status]/[onStatusChanged] are lifted to the caller (GfnLane) rather than
- * owned here, so the GFN lane's own network-backed rows (playtime, region)
- * can react to a sign-in/out that happens inside this row without a second,
- * independent "is GFN signed in" read of their own going stale.
- */
 @Composable
 fun GfnAccountRow(status: AccountDisplay, onStatusChanged: (AccountDisplay) -> Unit) {
     val context = LocalContext.current
@@ -138,40 +132,14 @@ fun GfnAccountRow(status: AccountDisplay, onStatusChanged: (AccountDisplay) -> U
     }
 }
 
-/**
- * Mirrors useSettingsScreen.ts's handleItemPress('logout'): drops every
- * session cache a signed-in Xbox account built up (SessionCaches.kt) and
- * the token store itself (XboxTokenStore.kt), plus the WebView's own login
- * cookies (CookieManager.clearAll() in the JS version), then restarts the
- * app -- same 1000ms delay as restartAppDelayed(), which is exactly what
- * the JS version's own setTimeout(..., 1000) uses. A full restart (not just
- * updating this row's own state) matches the JS behavior: actual xCloud
- * streaming elsewhere in the app still reads these tokens through its own
- * long-lived JS Authentication/TokenStore instance, not a fresh read on
- * every use, so clearing storage alone would leave that instance holding
- * now-stale tokens in memory until the process restarts anyway.
- */
 private fun signOutOfXbox(context: Context) {
+    XboxProfileManager.getActiveProfileId(context)?.let { XboxProfileManager.removeProfile(context, it) }
     clearXcloudSessionData(context)
     XboxTokenStore.clear(context)
     CookieManager.getInstance().removeAllCookies(null)
     restartAppDelayed(context)
 }
 
-/**
- * Xbox account status row -- see AccountStatus.kt for what this shows.
- * Xbox now signs in/out natively too (XboxAuthClient/XboxSignInDialog),
- * same shape as GfnAccountRow above: signed in -> a confirm dialog before
- * signing out; signed out -> the interactive XAL WebView sign-in dialog.
- * Placed under the Xbox lane, matching SettingsView.tsx's own layout.
- *
- * [status]/[onStatusChanged] are lifted to the caller (XboxLane), same as
- * GfnAccountRow's own status/onStatusChanged above -- so any future
- * network-backed row in the Xbox lane (e.g. the still-pending Xbox
- * playtime row) can react to a sign-in/out that happens inside this row
- * without a second, independent "is Xbox signed in" read of its own going
- * stale.
- */
 @Composable
 fun XboxAccountRow(status: AccountDisplay, onStatusChanged: (AccountDisplay) -> Unit) {
     val context = LocalContext.current
@@ -218,23 +186,226 @@ fun XboxAccountRow(status: AccountDisplay, onStatusChanged: (AccountDisplay) -> 
         )
     }
     if (showXboxSignOutConfirm) {
-        // Mirrors handleXcloudAccountPress()'s own confirm text: the
-        // generic "Do you want to log out?" Alert.alert(), not a
-        // Xbox-specific string -- there isn't one in the JS source.
         WarningConfirmDialog(
             text = stringResource(R.string.do_you_want_to_logout),
             onConfirm = {
                 showXboxSignOutConfirm = false
                 signOutOfXbox(context)
-                // Same immediate refresh GfnAccountRow's own sign-out does:
-                // restartAppDelayed() inside signOutOfXbox() only restarts
-                // after ~1s, and without this, this row would keep showing
-                // the just-logged-out account (and a second tap in that
-                // window would reopen the sign-out confirm instead of
-                // sign-in) until the restart actually happens.
                 onStatusChanged(getXboxAccountStatus(context))
             },
             onDismiss = { showXboxSignOutConfirm = false },
+        )
+    }
+}
+
+/**
+ * Multi-Profile Xbox Switcher & Manager for Settings -> Xbox.
+ * Allows adding multiple Xbox accounts, switching active profiles with one tap,
+ * and deleting saved profiles without losing other accounts.
+ */
+@Composable
+fun XboxProfilesSection(status: AccountDisplay, onStatusChanged: (AccountDisplay) -> Unit) {
+    val context = LocalContext.current
+    var profiles by remember(status) { mutableStateOf(XboxProfileManager.getSavedProfiles(context)) }
+    var activeId by remember(status) { mutableStateOf(XboxProfileManager.getActiveProfileId(context)) }
+    var showAddSignIn by remember { mutableStateOf(false) }
+    var showAddMsalSignIn by remember { mutableStateOf(false) }
+    var profileToDelete by remember { mutableStateOf<SavedXboxProfile?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Profil Xbox Tersimpan (${profiles.size})",
+                color = Palette.textSoft,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(XboxAccent.copy(alpha = 0.18f))
+                    .clickable(role = Role.Button) {
+                        XboxProfileManager.prepareAddAccount(context)
+                        CookieManager.getInstance().removeAllCookies(null)
+                        showAddSignIn = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "Tambah Profil Xbox",
+                    tint = XboxAccent,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = "Tambah Profil",
+                    color = XboxAccent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        profiles.forEach { profile ->
+            val isActive = profile.id == activeId && status.signedIn
+            val cardShape = RoundedCornerShape(12.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(if (isActive) XboxAccent.copy(alpha = 0.12f) else Palette.surface)
+                    .border(
+                        width = if (isActive) 1.5.dp else 1.dp,
+                        color = if (isActive) XboxAccent else Palette.text.copy(alpha = 0.08f),
+                        shape = cardShape,
+                    )
+                    .clickable(enabled = !isActive, role = Role.Button) {
+                        if (XboxProfileManager.switchToProfile(context, profile.id)) {
+                            activeId = profile.id
+                            onStatusChanged(getXboxAccountStatus(context))
+                            restartAppDelayed(context)
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (isActive) XboxAccent.copy(alpha = 0.22f) else Palette.surfaceHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = if (isActive) XboxAccent else Palette.textSoft,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = profile.gamertag,
+                        color = Palette.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = when {
+                            isActive && !profile.planTitle.isNullOrEmpty() -> "Aktif · ${profile.planTitle}"
+                            isActive -> "Sedang digunakan"
+                            !profile.planTitle.isNullOrEmpty() -> "Ketuk untuk beralih · ${profile.planTitle}"
+                            else -> "Ketuk untuk beralih ke akun ini"
+                        },
+                        color = if (isActive) XboxAccent else Palette.textSoft,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (isActive) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "Aktif",
+                        tint = XboxAccent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Palette.surfaceHigh)
+                            .clickable(role = Role.Button) { profileToDelete = profile },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Hapus Profil",
+                            tint = Palette.textSoft,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddSignIn) {
+        XboxSignInDialog(
+            onDismiss = {
+                showAddSignIn = false
+                val previous = XboxProfileManager.getSavedProfiles(context).firstOrNull()
+                if (previous != null) {
+                    XboxProfileManager.switchToProfile(context, previous.id)
+                }
+                val refreshed = getXboxAccountStatus(context)
+                onStatusChanged(refreshed)
+                profiles = XboxProfileManager.getSavedProfiles(context)
+                activeId = XboxProfileManager.getActiveProfileId(context)
+            },
+            onSignedIn = {
+                showAddSignIn = false
+                val refreshed = getXboxAccountStatus(context)
+                onStatusChanged(refreshed)
+                profiles = XboxProfileManager.getSavedProfiles(context)
+                activeId = XboxProfileManager.getActiveProfileId(context)
+                restartAppDelayed(context)
+            },
+            onUseAlternateSignIn = {
+                showAddSignIn = false
+                showAddMsalSignIn = true
+            },
+        )
+    }
+
+    if (showAddMsalSignIn) {
+        XboxMsalSignInDialog(
+            onDismiss = {
+                showAddMsalSignIn = false
+                val previous = XboxProfileManager.getSavedProfiles(context).firstOrNull()
+                if (previous != null) {
+                    XboxProfileManager.switchToProfile(context, previous.id)
+                }
+                val refreshed = getXboxAccountStatus(context)
+                onStatusChanged(refreshed)
+                profiles = XboxProfileManager.getSavedProfiles(context)
+                activeId = XboxProfileManager.getActiveProfileId(context)
+            },
+            onSignedIn = {
+                showAddMsalSignIn = false
+                val refreshed = getXboxAccountStatus(context)
+                onStatusChanged(refreshed)
+                profiles = XboxProfileManager.getSavedProfiles(context)
+                activeId = XboxProfileManager.getActiveProfileId(context)
+                restartAppDelayed(context)
+            },
+        )
+    }
+
+    profileToDelete?.let { target ->
+        WarningConfirmDialog(
+            text = "Hapus profil tersimpan "${target.gamertag}"?",
+            onConfirm = {
+                XboxProfileManager.removeProfile(context, target.id)
+                profiles = XboxProfileManager.getSavedProfiles(context)
+                profileToDelete = null
+            },
+            onDismiss = { profileToDelete = null },
         )
     }
 }

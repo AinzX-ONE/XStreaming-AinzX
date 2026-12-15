@@ -20,13 +20,11 @@ data class ButtonConfig(
     val turbo: Boolean? = null,
     val holdToggle: Boolean? = null,
     val macroSteps: List<MacroStep>? = null,
-    /** "button" or "key" (a GFN keyboard-key button). */
     val kind: String? = null,
     val keyVk: Int? = null,
     val keyLabel: String? = null,
     val macroLoopEnabled: Boolean? = null,
     val macroLoopIntervalMs: Int? = null,
-    /** Every field as it was read, so fields this app does not know survive a save. */
     val raw: JsonObject? = null,
 ) {
     val isShown: Boolean get() = show ?: true
@@ -40,12 +38,9 @@ data class ButtonConfig(
     }
 }
 
-/** One step of a macro button's action sequence. */
 data class MacroStep(
-    /** "buttons" or "stick". */
     val type: String = TYPE_BUTTONS,
     val buttons: List<String> = listOf("A"),
-    /** "left" or "right". */
     val stick: String = "left",
     val x: Double = 0.0,
     val y: Double = 0.0,
@@ -61,11 +56,8 @@ data class MacroStep(
 }
 
 object GamepadLayout {
-    /** The swipe-aim trackpad is a layout element (a rectangle), not a button. */
     const val SWIPE_AIM_NAME = "SwipeAim"
     const val SWIPE_AIM_MIN = 80.0
-
-    /** Editor drag snapping; matches the editor's grid background. */
     const val SNAP_GRID = 20.0
 
     val MACRO_BUTTON_NAMES: List<String> = listOf("Macro1", "Macro2", "Macro3")
@@ -82,7 +74,6 @@ object GamepadLayout {
 
     fun isMacroButtonName(name: String?): Boolean = name != null && name in MACRO_BUTTON_NAMES
 
-    /** Canonical on-screen base size (before scale), shared by editor and game. */
     fun baseSize(name: String): Pair<Double, Double> = when {
         name == "A" || name == "B" || name == "X" || name == "Y" -> 60.0 to 60.0
         name.contains("DPad") -> 70.0 to 70.0
@@ -92,7 +83,6 @@ object GamepadLayout {
 
     fun snapToGrid(value: Double, grid: Double = SNAP_GRID): Double = jsRound(value / grid) * grid
 
-    /** Snaps so the element's centre, not its top-left corner, lands on the grid. */
     fun snapCenterToGrid(
         left: Double,
         top: Double,
@@ -114,21 +104,19 @@ object GamepadLayout {
     fun ensureSwipePad(buttons: List<ButtonConfig>, fallback: ButtonConfig): List<ButtonConfig> =
         if (buttons.any { it.name == SWIPE_AIM_NAME }) buttons else buttons + fallback
 
-    fun defaultMacroButtons(width: Double, height: Double): List<ButtonConfig> =
-        MACRO_BUTTON_NAMES.mapIndexed { index, name ->
+    fun defaultMacroButtons(width: Double, height: Double): List<ButtonConfig> {
+        val startX = width * 0.5 - 88.0
+        return MACRO_BUTTON_NAMES.mapIndexed { index, name ->
             ButtonConfig(
                 name = name,
-                x = jsRound(width * 0.5 - 30),
-                y = jsRound(height - 130 - index * 70),
-                scale = 1.0,
+                x = jsRound(startX + index * 64.0),
+                y = 66.0,
+                scale = 0.85,
                 show = true,
             )
         }
+    }
 
-    /**
-     * Adds missing macro slots; a legacy single "Macro" entry becomes Macro1 in
-     * place (keeping its position), unless the layout already has a Macro1.
-     */
     fun ensureMacroButtons(buttons: List<ButtonConfig>, fallback: List<ButtonConfig>): List<ButtonConfig> {
         var next = buttons
         val legacy = next.indexOfFirst { it.name == "Macro" }
@@ -139,40 +127,56 @@ object GamepadLayout {
         return if (missing.isEmpty()) next else next + missing
     }
 
-    /** The one default layout, shared by the in-game overlay and the editors. */
+    /**
+     * GeForce NOW-inspired symmetrical ergonomic layout:
+     * - Top-center utility bar (View / Nexus / Menu) clear of bottom navigation gestures
+     * - Symmetrical LT/LB and RT/RB shoulder arcs
+     * - Balanced thumb-arc D-Pad and ABXY diamond
+     * - Symmetrical L3/R3 inner buttons and analog stick zones
+     */
     fun buildDefault(width: Double, height: Double): List<ButtonConfig> {
-        val nexusLeft = width * 0.5 - 20
-        val viewLeft = width * 0.5 - 100
-        val menuLeft = width * 0.5 + 60
+        val centerX = width * 0.5
+        val viewLeft = jsRound(centerX - 88.0)
+        val nexusLeft = jsRound(centerX - 25.0)
+        val menuLeft = jsRound(centerX + 38.0)
+
+        val dpadCenterX = 88.0
+        val dpadCenterY = height - 138.0
+
+        val abxyCenterX = width - 122.0
+        val abxyCenterY = height - 138.0
+
         fun b(name: String, x: Double, y: Double, scale: Double? = 1.0) =
-            ButtonConfig(name = name, x = x, y = y, scale = scale, show = true)
+            ButtonConfig(name = name, x = jsRound(x), y = jsRound(y), scale = scale, show = true)
+
         return listOf(
-            b("LeftTrigger", 30.0, 40.0),
-            b("RightTrigger", width - 30, 40.0),
-            b("LeftShoulder", 30.0, 100.0),
-            b("RightShoulder", width - 30, 110.0),
-            b("A", width - 90, height - 60),
-            b("B", width - 40, height - 110),
-            b("X", width - 140, height - 110),
-            b("Y", width - 90, height - 160),
-            b("LeftThumb", 210.0, height - 80),
-            b("RightThumb", width - 235, height - 70),
-            b("View", viewLeft, height - 30),
-            b("Nexus", nexusLeft, height - 50),
-            b("Menu", menuLeft, height - 30),
-            b("DPadUp", 85.0, height - 145, null),
-            b("DPadLeft", 35.0, height - 95, null),
-            b("DPadDown", 85.0, height - 45, null),
-            b("DPadRight", 135.0, height - 95, null),
-            b(ButtonConfig.LEFT_STICK, 175.0, height - 205, null),
-            b(ButtonConfig.RIGHT_STICK, width - 265, height - 195, null),
+            b("LeftTrigger", 26.0, 26.0, 1.06),
+            b("RightTrigger", width - 80.0, 26.0, 1.06),
+            b("LeftShoulder", 26.0, 90.0, 1.04),
+            b("RightShoulder", width - 80.0, 90.0, 1.04),
+
+            b("Y", abxyCenterX, abxyCenterY - 54.0, 1.02),
+            b("A", abxyCenterX, abxyCenterY + 54.0, 1.02),
+            b("X", abxyCenterX - 54.0, abxyCenterY, 1.02),
+            b("B", abxyCenterX + 54.0, abxyCenterY, 1.02),
+
+            b("LeftThumb", 205.0, height - 74.0, 0.95),
+            b("RightThumb", width - 255.0, height - 74.0, 0.95),
+
+            b("View", viewLeft, 16.0, 0.9),
+            b("Nexus", nexusLeft, 16.0, 0.92),
+            b("Menu", menuLeft, 16.0, 0.9),
+
+            b("DPadUp", dpadCenterX, dpadCenterY - 50.0, null),
+            b("DPadLeft", dpadCenterX - 50.0, dpadCenterY, null),
+            b("DPadDown", dpadCenterX, dpadCenterY + 50.0, null),
+            b("DPadRight", dpadCenterX + 50.0, dpadCenterY, null),
+
+            b(ButtonConfig.LEFT_STICK, 195.0, height - 168.0, null),
+            b(ButtonConfig.RIGHT_STICK, width - 255.0, height - 168.0, null),
         ) + defaultMacroButtons(width, height) + defaultSwipePad(width, height)
     }
 
-    /**
-     * What the editor and the game show for a profile: its saved layout with
-     * any newer elements added, or the default layout when nothing is saved.
-     */
     fun resolve(saved: List<ButtonConfig>?, width: Double, height: Double): List<ButtonConfig> {
         if (saved == null) return buildDefault(width, height)
         val withMacro = ensureMacroButtons(saved, defaultMacroButtons(width, height))
@@ -190,10 +194,6 @@ object GamepadLayout {
         return (jsRound(value * 100) / 100).coerceIn(-1.0, 1.0)
     }
 
-    /**
-     * normalizeMacroStep: unknown buttons dropped, duplicates removed, empty
-     * falls back to [fallbackButton]; durations clamped like the RN app.
-     */
     fun normalizeStep(step: MacroStep, fallbackButton: String = "A"): MacroStep =
         normalizeStepFields(
             type = step.type,
@@ -230,10 +230,8 @@ object GamepadLayout {
         )
     }
 
-    /** JS Math.round: halves round towards +infinity. */
     fun jsRound(value: Double): Double = Math.floor(value + 0.5)
 
-    /** Whole numbers as integers, like JSON.stringify writes them. */
     internal fun isWhole(value: Double): Boolean =
         !value.isNaN() && !value.isInfinite() && value == value.roundToLong().toDouble() &&
             Math.abs(value) < 9.0E15

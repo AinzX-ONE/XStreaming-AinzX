@@ -38,7 +38,9 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -55,7 +57,6 @@ import com.xstreaming.core.ui.tvFocusRing
 import com.xstreaming.stream.StreamSettingId
 import com.xstreaming.stream.StreamSettingRow
 
-/** What the rail shows; plain values so the rail stays a dumb view. */
 internal data class RailState(
     val connected: Boolean,
     val isGfn: Boolean,
@@ -67,30 +68,23 @@ internal data class RailState(
     val micOn: Boolean,
     val volume: Float,
     val showPerf: Boolean,
-    /** The foldable's cover display can show the cover buttons now. */
     val coverAvailable: Boolean = false,
     val coverOn: Boolean = false,
     val screenPosition: ScreenPosition,
     val fsr: Boolean,
-    /** The tab the rail opens on: the last one used in this stream session. */
     val tab: RailTab = RailTab.INPUT,
-    /** This game's stream settings (they apply from the next launch); empty hides the section. */
     val streamSettings: List<StreamSettingRow> = emptyList(),
-    /** The game has stream settings of its own, so a reset to the app-wide defaults makes sense. */
     val streamSettingsCustom: Boolean = false,
 )
 
-/** The rail's tabs; each one is short enough that it never needs to scroll on a phone. */
 internal enum class RailTab { INPUT, AUDIO, DISPLAY }
 
-/** Every control the rail can show, so which tab holds what (and when) is one pure function. */
 internal enum class RailItem {
     INPUT_MODE, EDIT_PAD, MOUSE_SENSITIVITY, VIBRATION, KEYBOARD,
     MIC, VOLUME,
     SCREEN_POSITION, FSR, PERF_STATS, COVER_CONTROLS, STREAM_SETTINGS,
 }
 
-/** The controls of [tab] in display order, under the same conditions the single column used. */
 internal fun railItems(state: RailState, tab: RailTab): List<RailItem> = when (tab) {
     RailTab.INPUT -> buildList {
         add(RailItem.INPUT_MODE)
@@ -112,7 +106,6 @@ internal fun railItems(state: RailState, tab: RailTab): List<RailItem> = when (t
     }
 }
 
-/** The tabs to offer: none before the stream is live (only Disconnect), and never an empty one. */
 internal fun visibleRailTabs(state: RailState): List<RailTab> =
     if (!state.connected) emptyList() else RailTab.values().filter { railItems(state, it).isNotEmpty() }
 
@@ -120,6 +113,7 @@ internal interface RailActions {
     fun close()
     fun setInputMode(mode: StreamInputMode)
     fun editVirtualGamepad()
+    fun resetVirtualGamepad() = Unit
     fun setMouseSensitivity(value: Float)
     fun setKeyboard(open: Boolean) = Unit
     fun setVibration(enabled: Boolean)
@@ -131,7 +125,6 @@ internal interface RailActions {
     fun setFsr(enabled: Boolean)
     fun cycleStreamSetting(id: StreamSettingId) = Unit
     fun resetStreamSettings() = Unit
-    /** The user picked a tab; the stream keeps it for the next time the rail opens. */
     fun selectTab(tab: RailTab) = Unit
     fun pressNexus()
     fun disconnect()
@@ -142,26 +135,12 @@ private val SegmentShape = RoundedCornerShape(7.dp)
 private val CloseShape = RoundedCornerShape(8.dp)
 private val TabShape = RoundedCornerShape(6.dp)
 
-/**
- * Port of StreamControlRail: a 200dp panel on the right over a dimmed
- * stream, every action carrying its icon like the RN rail (icon segments for
- * input mode and screen position, icon + label buttons for the rest).
- * The controls sit on three tabs (input / audio / display) so no tab scrolls on
- * a phone; Nexus and Disconnect stay in a footer that every tab shares.
- * Tapping outside closes it. Before the stream is live it only offers
- * Disconnect.
- *
- * D-pad: the tab row is Left/Right between tabs (focus selects the tab and stays on
- * it), Down enters the first control of the tab, Up from that control returns to the
- * tab, and Down from the last control reaches the footer.
- */
 @Composable
 internal fun StreamControlRail(state: RailState, actions: RailActions, autoFocus: Boolean) {
     val accent = if (state.isGfn) Palette.Provider.gfn else Palette.Provider.xbox
     var selected by remember { mutableStateOf(state.tab) }
     val tabs = visibleRailTabs(state)
     val tab = if (selected in tabs) selected else tabs.firstOrNull()
-    // One requester for the first control of whichever tab is showing, one per tab button.
     val firstFocus = remember { FocusRequester() }
     val tabFocus = remember { RailTab.values().associateWith { FocusRequester() } }
     Box(Modifier.fillMaxSize()) {
@@ -198,7 +177,6 @@ internal fun StreamControlRail(state: RailState, actions: RailActions, autoFocus
                         CloseButton(actions::close, down = firstFocus)
                     }
                     Spacer(Modifier.height(10.dp))
-                    // Each tab fits; the scroll is only a safety net for a very short screen.
                     Column(
                         Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -227,13 +205,11 @@ internal fun StreamControlRail(state: RailState, actions: RailActions, autoFocus
             }
         }
         LaunchedEffect(state.connected, autoFocus) {
-            // D-pad / pad users (TV, or the rail opened from a controller) start on the first control.
             if (autoFocus) firstFocus.requestFocusSafely("rail-first")
         }
     }
 }
 
-/** The first control of a tab: reachable by Down from the tabs, and Up goes back to the active tab. */
 private fun Modifier.railFirst(first: FocusRequester, up: FocusRequester): Modifier =
     focusRequester(first).focusProperties { this.up = up }
 
@@ -262,17 +238,20 @@ private fun ColumnScope.TabItems(
                             actions.setInputMode(StreamInputMode.MOUSE)
                         })
                     }
-                    // Native touch: GFN and xCloud alike, as in the RN rail.
                     add(Segment(RailIcons.Touch, stringResource(R.string.stream_input_touch), state.inputMode == StreamInputMode.TOUCH) {
                         actions.setInputMode(StreamInputMode.TOUCH)
                     })
                 }
                 SegmentRow(modes, accent, lead)
             }
-            RailItem.EDIT_PAD ->
+            RailItem.EDIT_PAD -> RailGroup(null) {
                 RailButton(RailIcons.Edit, stringResource(R.string.stream_edit_gamepad), accent = accent, modifier = lead) {
                     actions.editVirtualGamepad()
                 }
+                RailButton(RailIcons.Gamepad, "Reset Layout (GFN)", accent = accent) {
+                    actions.resetVirtualGamepad()
+                }
+            }
             RailItem.MOUSE_SENSITIVITY -> RailSlider(
                 label = stringResource(R.string.stream_mouse_sensitivity),
                 value = state.mouseSensitivity,
@@ -320,15 +299,15 @@ private fun ColumnScope.TabItems(
             )
             RailItem.SCREEN_POSITION -> RailGroup(stringResource(R.string.stream_screen_position)) {
                 val positions = ScreenPosition.values().map { position ->
+                    val label = when (position) {
+                        ScreenPosition.TOP -> stringResource(R.string.stream_position_top)
+                        ScreenPosition.CENTER -> stringResource(R.string.stream_position_center)
+                        ScreenPosition.BOTTOM -> stringResource(R.string.stream_position_bottom)
+                        ScreenPosition.RATIO_21_9 -> "21:9"
+                    }
                     Segment(
                         railPositionIcon(position),
-                        stringResource(
-                            when (position) {
-                                ScreenPosition.TOP -> R.string.stream_position_top
-                                ScreenPosition.CENTER -> R.string.stream_position_center
-                                ScreenPosition.BOTTOM -> R.string.stream_position_bottom
-                            },
-                        ),
+                        label,
                         state.screenPosition == position,
                     ) { actions.setScreenPosition(position) }
                 }
@@ -405,11 +384,6 @@ private fun railTabLabel(tab: RailTab): String = stringResource(
     },
 )
 
-/**
- * One tab: icon over label with the accent underline when selected. Focusing it selects it (so
- * the D-pad flips through the tabs) and Down goes to the tab's first control. The modifier chain
- * is the same whatever the state; only values change (see TvFocus).
- */
 @Composable
 private fun RowScope.RailTabButton(
     tab: RailTab,
@@ -449,7 +423,6 @@ private fun RowScope.RailTabButton(
     }
 }
 
-/** Nexus / Disconnect: icon over label, two to a row, on every tab. */
 @Composable
 private fun RowScope.FooterButton(icon: ImageVector, label: String, accent: Color, danger: Boolean, onClick: () -> Unit) {
     val tint = if (danger) Palette.danger else accent
@@ -473,11 +446,34 @@ private fun RowScope.FooterButton(icon: ImageVector, label: String, accent: Colo
     }
 }
 
-/** Which glyph stands for each game-screen position. */
+private val Widescreen21x9Icon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Widescreen21x9",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(2f, 7f)
+            horizontalLineTo(22f)
+            verticalLineTo(17f)
+            horizontalLineTo(2f)
+            close()
+            moveTo(4f, 9f)
+            verticalLineTo(15f)
+            horizontalLineTo(20f)
+            verticalLineTo(9f)
+            close()
+        }
+    }.build()
+}
+
 internal fun railPositionIcon(position: ScreenPosition): ImageVector = when (position) {
     ScreenPosition.TOP -> RailIcons.AlignTop
     ScreenPosition.CENTER -> RailIcons.AlignCenter
     ScreenPosition.BOTTOM -> RailIcons.AlignBottom
+    ScreenPosition.RATIO_21_9 -> Widescreen21x9Icon
 }
 
 private class Segment(val icon: ImageVector, val label: String, val active: Boolean, val onClick: () -> Unit)
@@ -512,7 +508,6 @@ private fun CloseButton(onClose: () -> Unit, down: FocusRequester?) {
     }
 }
 
-/** A pill of icon-only options (input mode, screen position); the active one is filled with the accent. */
 @Composable
 private fun SegmentRow(options: List<Segment>, accent: Color, firstModifier: Modifier) {
     Row(
@@ -544,7 +539,6 @@ private fun SegmentRow(options: List<Segment>, accent: Color, firstModifier: Mod
     }
 }
 
-/** Icon + label button; [active] tints the icon with the accent and lifts the fill (RN AppButton). */
 @Composable
 private fun RailButton(
     icon: ImageVector,
@@ -600,7 +594,6 @@ private fun RailSlider(
     icon: ImageVector? = null,
     modifier: Modifier = Modifier,
 ) {
-    // Follow the finger locally; store (and send) when it lets go, like the RN slider.
     var local by remember { mutableStateOf(value) }
     var dragging by remember { mutableStateOf(false) }
     LaunchedEffect(value) { if (!dragging) local = value }
@@ -623,7 +616,6 @@ private fun RailSlider(
             valueRange = range,
             steps = steps,
             modifier = modifier.height(28.dp).fillMaxWidth()
-                // A gamepad or remote moves it a step per press.
                 .sliderKeys { direction ->
                     val stepSize = (range.endInclusive - range.start) / (steps + 1)
                     local = (local + direction * stepSize).coerceIn(range.start, range.endInclusive)

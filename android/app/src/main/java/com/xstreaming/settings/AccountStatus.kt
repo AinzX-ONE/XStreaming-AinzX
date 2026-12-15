@@ -1,27 +1,31 @@
 package com.xstreaming.settings
 
 import android.content.Context
+import com.tencent.mmkv.MMKV
 import com.xstreaming.R
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Read-only Kotlin port of the account-status logic
  * src/pages/settings/model/useSettingsScreen.ts and
  * src/entities/gfn-account/model/auth.ts compute for the GFN/Xbox account
- * rows -- whether each is signed in, and what name/plan to show. No JS/RN
- * bridge: reads the same MMKV keys those JS modules already write
- * ("gfn.tokens", "user.tokenstore", "xbox.profile.cache") via
- * NativeSettingsStore. Both GFN's and Xbox's own sign-in/sign-out are ported
- * natively now (GfnDeviceAuthClient.kt/GfnSignInDialog.kt and
- * XboxAuthClient.kt/XboxSignInDialog.kt respectively, both wired up from
- * AccountSection.kt) -- this file just displays the result either way.
+ * rows -- whether each is signed in, and what name/plan to show.
+ *
+ * Extended with [XboxProfileManager] so multiple Xbox accounts can be saved,
+ * switched with one tap, and managed without losing tokens.
  */
 data class AccountDisplay(val signedIn: Boolean, val userName: String?, val planTitle: String?)
 
-// parseJsonObjectOrNull/stringOrNull/objOrNull/decodeJwtClaims are shared
-// with GfnDeviceAuthClient.kt/GfnTokenRefresh.kt -- see JsonHelpers.kt.
+data class SavedXboxProfile(
+    val id: String,
+    val gamertag: String,
+    val planTitle: String?,
+    val tokenStoreJson: String,
+    val profileCacheJson: String?,
+    val lastUsedAt: Long,
+)
 
-// Mirrors auth.ts's nameFromJwt(): reads preferred_username from the JWT's
-// claims, falling back to the local part of email.
 private fun nameFromJwt(token: String?): String? {
     val claims = decodeJwtClaims(token) ?: return null
     val preferred = stringOrNull(claims, "preferred_username")
@@ -29,16 +33,9 @@ private fun nameFromJwt(token: String?): String? {
         return preferred
     }
     val email = stringOrNull(claims, "email")
-    // Matches the JS version's `claims.email.split('@')[0] || null`:
-    // an empty local part (e.g. "@example.com") is null, not "".
     return if (email != null && email.contains("@")) email.substringBefore("@").ifEmpty { null } else null
 }
 
-// Mirrors auth.ts's getStoredTokens()/isSignedIn()/getGfnDisplayName()
-// exactly: signed-in is purely local presence of a stored accessToken, with
-// no expiry check and no network call -- see that file's own comment for
-// why (this mirrors useGfnSignIn()'s initial `signedIn` state too, which
-// reads the identical isSignedIn()).
 fun getGfnAccountStatus(context: Context): AccountDisplay {
     ensureMmkvInitialized(context)
     val tokens = parseJsonObjectOrNull(NativeSettingsStore.nativeGetGfnTokensJson())
@@ -50,12 +47,6 @@ fun getGfnAccountStatus(context: Context): AccountDisplay {
     return AccountDisplay(signedIn = true, userName = userName, planTitle = null)
 }
 
-// Mirrors useSettingsScreen.ts's isAuthed/user/xboxAccount computation
-// byte-for-byte, INCLUDING its own apparent inconsistency: the gamertag
-// fallback reads DisplayClaims.xui[0].mgt, not .gtg (what this app's own
-// SisuToken.getGamertag() elsewhere actually reads) -- kept exactly as the
-// live JS behavior is, not "fixed", since this only shows the same stored
-// data the JS screen already shows this way.
 fun getXboxAccountStatus(context: Context): AccountDisplay {
     ensureMmkvInitialized(context)
     val store = parseJsonObjectOrNull(NativeSettingsStore.nativeGetXboxTokenStoreJson())
@@ -85,5 +76,167 @@ fun getXboxAccountStatus(context: Context): AccountDisplay {
     } else {
         null
     }
-    return AccountDisplay(signedIn = true, userName = userName, planTitle = planTitle)
+    val display = AccountDisplay(signedIn = true, userName = userName, planTitle = planTitle)
+    runCatching { XboxProfileManager.syncCurrentAccount(context, display) }
+    return display
+}
+
+/**
+ * Multi-profile vault for Xbox accounts.
+ * Stores snapshots of `"user.tokenstore"` and `"xbox.profile.cache"` in private SharedPreferences
+ * so users can add multiple Xbox accounts and switch between them instantaneously.
+ */
+object XboxProfileManager {
+    private const val PREFS_NAME = "xstreaming_xbox_profiles_v1"
+    private const val KEY_PROFILES_JSON = "saved_profiles"
+    private const val MMKV_TOKEN_STORE = "user.tokenstore"
+    private const val MMKV_PROFILE_CACHE = "xbox.profile.cache"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun extractProfileId(tokenStoreRaw: String?, fallbackGamertag: String?): String? {
+        val store = parseJsonObjectOrNull(tokenStoreRaw) ?: return fallbackGamertag?.takeIf { it.isNotEmpty() }
+        val authToken = objOrNull(objOrNull(store, "sisuToken"), "AuthorizationToken")
+        val claim = firstXuiClaim(authToken)
+        val xid = stringOrNull(claim, "xid")
+        if (!xid.isNullOrEmpty()) return xid
+        val uhs = stringOrNull(claim, "uhs")
+        if (!uhs.isNullOrEmpty()) return uhs
+        val mgt = stringOrNull(claim, "mgt")
+        if (!mgt.isNullOrEmpty()) return mgt
+        return fallbackGamertag?.takeIf { it.isNotEmpty() }
+    }
+
+    fun getActiveProfileId(context: Context): String? {
+        ensureMmkvInitialized(context)
+        val rawToken = NativeSettingsStore.nativeGetXboxTokenStoreJson()
+        if (rawToken.isNullOrEmpty()) return null
+        val profile = objOrNull(parseJsonObjectOrNull(NativeSettingsStore.nativeGetXboxProfileCacheJson()), "profile")
+        val gamertag = stringOrNull(profile, "gamertag")
+        return extractProfileId(rawToken, gamertag)
+    }
+
+    fun getSavedProfiles(context: Context): List<SavedXboxProfile> {
+        val raw = prefs(context).getString(KEY_PROFILES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<SavedXboxProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "")
+                val tokenStore = obj.optString("tokenStoreJson", "")
+                if (id.isEmpty() || tokenStore.isEmpty()) continue
+                list.add(
+                    SavedXboxProfile(
+                        id = id,
+                        gamertag = obj.optString("gamertag", "Xbox Player"),
+                        planTitle = obj.optString("planTitle", "").ifEmpty { null },
+                        tokenStoreJson = tokenStore,
+                        profileCacheJson = obj.optString("profileCacheJson", "").ifEmpty { null },
+                        lastUsedAt = obj.optLong("lastUsedAt", 0L),
+                    )
+                )
+            }
+            list.sortedByDescending { it.lastUsedAt }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistProfiles(context: Context, profiles: List<SavedXboxProfile>) {
+        val arr = JSONArray()
+        for (p in profiles) {
+            val obj = JSONObject().apply {
+                put("id", p.id)
+                put("gamertag", p.gamertag)
+                put("planTitle", p.planTitle ?: "")
+                put("tokenStoreJson", p.tokenStoreJson)
+                put("profileCacheJson", p.profileCacheJson ?: "")
+                put("lastUsedAt", p.lastUsedAt)
+            }
+            arr.put(obj)
+        }
+        prefs(context).edit().putString(KEY_PROFILES_JSON, arr.toString()).apply()
+    }
+
+    fun syncCurrentAccount(context: Context, status: AccountDisplay? = null) {
+        ensureMmkvInitialized(context)
+        val tokenRaw = NativeSettingsStore.nativeGetXboxTokenStoreJson()
+        if (tokenRaw.isNullOrEmpty()) return
+        val store = parseJsonObjectOrNull(tokenRaw) ?: return
+        val hasSisu = objOrNull(objOrNull(store, "sisuToken"), "AuthorizationToken") != null
+        val hasUser = !stringOrNull(objOrNull(store, "userToken"), "access_token").isNullOrEmpty()
+        if (!hasSisu && !hasUser) return
+
+        val profileCacheRaw = NativeSettingsStore.nativeGetXboxProfileCacheJson()
+        val profileObj = objOrNull(parseJsonObjectOrNull(profileCacheRaw), "profile")
+        val cachedGamertag = stringOrNull(profileObj, "gamertag")
+        val gamertag = status?.userName?.takeIf { it.isNotEmpty() }
+            ?: cachedGamertag?.takeIf { it.isNotEmpty() }
+            ?: "Xbox Account"
+        val id = extractProfileId(tokenRaw, gamertag) ?: return
+        val plan = status?.planTitle ?: if (stringOrNull(profileObj, "accountTier") == "Gold") {
+            context.getString(R.string.XboxGamePassActive)
+        } else {
+            null
+        }
+
+        val current = getSavedProfiles(context).toMutableList()
+        val existingIdx = current.indexOfFirst { it.id == id }
+        val updated = SavedXboxProfile(
+            id = id,
+            gamertag = gamertag,
+            planTitle = plan,
+            tokenStoreJson = tokenRaw,
+            profileCacheJson = profileCacheRaw,
+            lastUsedAt = if (existingIdx >= 0) current[existingIdx].lastUsedAt else System.currentTimeMillis(),
+        )
+        if (existingIdx >= 0) {
+            current[existingIdx] = updated
+        } else {
+            current.add(0, updated)
+        }
+        persistProfiles(context, current)
+    }
+
+    fun prepareAddAccount(context: Context) {
+        syncCurrentAccount(context)
+        clearXcloudSessionData(context)
+        writeMmkvString(context, MMKV_TOKEN_STORE, null)
+        writeMmkvString(context, MMKV_PROFILE_CACHE, null)
+    }
+
+    fun switchToProfile(context: Context, profileId: String): Boolean {
+        syncCurrentAccount(context)
+        val profiles = getSavedProfiles(context).toMutableList()
+        val idx = profiles.indexOfFirst { it.id == profileId }
+        if (idx < 0) return false
+        val target = profiles[idx]
+
+        clearXcloudSessionData(context)
+        writeMmkvString(context, MMKV_TOKEN_STORE, target.tokenStoreJson)
+        writeMmkvString(context, MMKV_PROFILE_CACHE, target.profileCacheJson)
+
+        profiles[idx] = target.copy(lastUsedAt = System.currentTimeMillis())
+        persistProfiles(context, profiles)
+        return true
+    }
+
+    fun removeProfile(context: Context, profileId: String) {
+        val remaining = getSavedProfiles(context).filterNot { it.id == profileId }
+        persistProfiles(context, remaining)
+    }
+
+    private fun writeMmkvString(context: Context, key: String, value: String?) {
+        ensureMmkvInitialized(context)
+        runCatching {
+            val mmkv = MMKV.defaultMMKV()
+            if (value.isNullOrEmpty()) {
+                mmkv.removeValueForKey(key)
+            } else {
+                mmkv.encode(key, value)
+            }
+        }
+    }
 }

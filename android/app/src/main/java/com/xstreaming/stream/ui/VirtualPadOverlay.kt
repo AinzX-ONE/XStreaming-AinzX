@@ -25,9 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -48,22 +50,13 @@ import com.xstreaming.gamepad.ui.PadSkinPainters
 import com.xstreaming.gamepad.ui.PadShape
 import com.xstreaming.gamepad.ui.PadSkinSpec
 
-/** What a finger did on one on-screen control, in that control's own px coordinates. */
 private interface PadTouchHandler {
     fun down(id: Long, x: Float, y: Float, timeMs: Long)
     fun move(id: Long, x: Float, y: Float)
     fun up(id: Long, timeMs: Long)
-
-    /** The control left the screen with fingers still on it. */
     fun cancel()
 }
 
-/**
- * Each control takes only the fingers that landed on it, as Android's own
- * per-view pointer splitting does for the RN ButtonView / AnalogStickView /
- * SwipeAimView, so a stick, a button and the aim pad each follow their own
- * finger at the same time.
- */
 private fun Modifier.padTouches(handler: PadTouchHandler): Modifier = pointerInput(handler) {
     try {
         awaitPointerEventScope {
@@ -87,14 +80,6 @@ private fun Modifier.padTouches(handler: PadTouchHandler): Modifier = pointerInp
     }
 }
 
-/**
- * Port of CustomVirtualGamepad: the active profile's touch controller over
- * the picture. [layout] is resolved for this surface (dp, top-left). Sticks
- * are "free" (a touch anywhere in that half of the screen sets the stick's
- * centre) or "fixed" (a round pad at the stick's place), per [joystickMode]
- * (0 fixed, 1 free). The swipe-aim pad, when [swipeAim] is on, sits above
- * the free-stick areas and below the buttons.
- */
 @Composable
 internal fun VirtualPadOverlay(
     layout: List<ButtonConfig>,
@@ -153,9 +138,11 @@ internal fun VirtualPadOverlay(
             when {
                 button.name == GamepadLayout.SWIPE_AIM_NAME -> Unit
                 button.isStick -> if (!free) {
-                    // A skin draws its own socket; the standard art sits on a round white disc.
                     val socket = if (skin == PadSkin.STANDARD) {
-                        Modifier.clip(CircleShape).background(Palette.white.copy(alpha = 0.5f))
+                        Modifier
+                            .clip(CircleShape)
+                            .background(GFN_GLASS_BG)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                     } else {
                         Modifier
                     }
@@ -236,23 +223,39 @@ private fun PadButton(
             }
         }
     }
+
+    val lit = pressed || latched
+    val gfnGlassModifier = if (skin == PadSkin.STANDARD) {
+        val btnShape = when (PadSkinSpec.shape(name)) {
+            PadShape.BAR -> RoundedCornerShape(((h * scale) * 0.32).dp)
+            PadShape.DPAD -> RoundedCornerShape(((h * scale) * 0.24).dp)
+            else -> CircleShape
+        }
+        val rimColor = if (lit) GFN_ACCENT else Color.White.copy(alpha = 0.22f)
+        val fillColor = if (lit) GFN_ACCENT.copy(alpha = 0.22f) else GFN_GLASS_BG
+        Modifier
+            .clip(btnShape)
+            .background(fillColor)
+            .border(if (lit) 1.5.dp else 1.dp, rimColor, btnShape)
+    } else {
+        Modifier
+    }
+
     Box(
         Modifier
             .offset(button.x.dp, button.y.dp)
             .size((w * scale).dp, (h * scale).dp)
-            .alpha(opacity)
+            .scale(if (pressed) 0.93f else 1f)
+            .alpha(if (lit) 0.95f else opacity)
+            .then(gfnGlassModifier)
             .padTouches(handler),
     ) {
-        // A latched toggle-hold button stays drawn lit, in every skin, until it is tapped off.
-        val lit = pressed || latched
         val pressedArt = pressedDrawable(name)
         if (skin == PadSkin.STANDARD && lit && pressedArt != null) {
             Image(painter = painterResource(pressedArt), contentDescription = name, modifier = Modifier.fillMaxSize())
         } else {
             PadButtonFace(name = name, scale = scale, pressed = lit, skin = skin)
         }
-        // An outline just outside the button, like the old RN loop ring: a latched toggle-hold button
-        // and a running macro keep it until they are switched off.
         if (looping && GamepadLayout.isMacroButtonName(name)) {
             StateRing(name, scale, skin, GamepadArt.macroColor(name))
         } else if (latched) {
@@ -261,7 +264,6 @@ private fun PadButton(
     }
 }
 
-/** A ring drawn [RING_GAP] outside a button, following the button's own outline. */
 @Composable
 private fun BoxScope.StateRing(name: String, scale: Double, skin: PadSkin, color: Color) {
     val (w, h) = GamepadLayout.baseSize(name)
@@ -281,7 +283,6 @@ private fun BoxScope.StateRing(name: String, scale: Double, skin: PadSkin, color
 private val RING_GAP = 2.dp
 private val RING_WIDTH = 3.dp
 
-/** Port of touchcontrols/AnalogStickView: drawn where the finger landed while it is down. */
 @Composable
 private fun VirtualStick(
     right: Boolean,
@@ -362,16 +363,24 @@ private fun VirtualStick(
             }
             val (center, handle) = drawn ?: return@Canvas
             val outer = radiusPx + handleRadiusPx
+            val knobCenter = Offset(center.x + handle.x * radiusPx, center.y + handle.y * radiusPx)
+            drawCircle(
+                color = GFN_GLASS_BG,
+                radius = outer,
+                center = center,
+            )
+            drawCircle(
+                color = GFN_ACCENT.copy(alpha = 0.45f),
+                radius = outer,
+                center = center,
+                style = Stroke(width = 3f),
+            )
             drawPainterAt(base, center, outer)
-            drawPainterAt(knob, Offset(center.x + handle.x * radiusPx, center.y + handle.y * radiusPx), handleRadiusPx)
+            drawPainterAt(knob, knobCenter, handleRadiusPx)
         }
     }
 }
 
-/**
- * A skin's stick. A free stick is drawn like the standard art: where the finger landed, only
- * while it is down. A fixed one is a socket that is always there, its cap moving inside it.
- */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSkinnedStick(
     painter: PadSkinPainter,
     drawn: Pair<Offset, Offset>?,
@@ -408,7 +417,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPainterAt(
     }
 }
 
-/** Port of touchcontrols/SwipeAimView: the first finger in the pad aims; deltas in px. */
 @Composable
 private fun SwipeAimPad(modifier: Modifier, onSwipe: (Float, Float) -> Unit, onSwipeEnd: () -> Unit) {
     val swipe by rememberUpdatedState(onSwipe)
@@ -451,7 +459,6 @@ private fun SwipeAimPad(modifier: Modifier, onSwipe: (Float, Float) -> Unit, onS
     Box(modifier.padTouches(handler))
 }
 
-/** The touchcontrols ButtonView "_pressed" art of a pad button. */
 private fun pressedDrawable(name: String): Int? = when (name) {
     "LeftTrigger" -> R.drawable.control_button_lt_pressed
     "RightTrigger" -> R.drawable.control_button_rt_pressed
@@ -473,12 +480,13 @@ private fun pressedDrawable(name: String): Int? = when (name) {
     else -> null
 }
 
-private const val DEFAULT_OPACITY = 0.7f
+private const val DEFAULT_OPACITY = 0.78f
+private val GFN_ACCENT = Color(0xFF76B900)
+private val GFN_GLASS_BG = Color(0xFF10151C).copy(alpha = 0.42f)
 private const val DEFAULT_SWIPE_W = 300.0
 private const val DEFAULT_SWIPE_H = 260.0
 private const val FIXED_STICK_DP = 120
 
-// RN passes these straight to the native view, which reads them as px.
 private const val FREE_LEFT_RADIUS = 140f
 private const val FREE_LEFT_HANDLE = 80f
 private const val FREE_RIGHT_RADIUS = 150f
