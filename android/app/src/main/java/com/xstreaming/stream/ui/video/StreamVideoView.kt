@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.ViewGroup
+import com.tencent.mmkv.MMKV
 import com.xstreaming.settings.DisplayOptions
 import com.xstreaming.settings.defaultSettings
 import com.xstreaming.stream.ui.ScreenPosition
@@ -33,7 +34,12 @@ class StreamVideoView(
     private val onFrameSize: (width: Int, height: Int) -> Unit,
 ) : ViewGroup(context), VideoSink {
 
-    private var position: ScreenPosition = ScreenPosition.CENTER
+    private var position: ScreenPosition = if (isDefault21x9Enabled()) {
+        ScreenPosition.RATIO_21_9
+    } else {
+        ScreenPosition.CENTER
+    }
+    private var lastControllerPosition: ScreenPosition? = null
     private var fsrEnabled = false
     private var fsrOptions: DisplayOptions = defaultSettings.fsrDisplayOptions
     private var preferredFps = 0f
@@ -131,9 +137,25 @@ class StreamVideoView(
 
     fun setScreenPosition(value: ScreenPosition) {
         val changed = synchronized(layoutLock) {
-            if (position == value) false else {
-                position = value
-                true
+            if (lastControllerPosition == null) {
+                lastControllerPosition = value
+                val target = if (value == ScreenPosition.CENTER && isDefault21x9Enabled()) {
+                    ScreenPosition.RATIO_21_9
+                } else {
+                    value
+                }
+                if (position == target) false else {
+                    position = target
+                    true
+                }
+            } else if (value != lastControllerPosition) {
+                lastControllerPosition = value
+                if (position == value) false else {
+                    position = value
+                    true
+                }
+            } else {
+                false
             }
         }
         if (changed) requestLayout()
@@ -147,14 +169,12 @@ class StreamVideoView(
     }
 
     fun setFsr(enabled: Boolean, options: DisplayOptions) {
-        val modeChanged = fsrEnabled != enabled
+        val changed = fsrEnabled != enabled || (enabled && fsrOptions != options)
         fsrEnabled = enabled
         fsrOptions = options
         if (!initialized) return
-        if (modeChanged) {
+        if (changed) {
             recreateRenderer()
-        } else if (enabled) {
-            updateFsrUniforms(options)
         }
     }
 
@@ -170,16 +190,6 @@ class StreamVideoView(
         addView(renderer)
         ensureInitialized()
         requestLayout()
-    }
-
-    private fun updateFsrUniforms(options: DisplayOptions) {
-        val egl = eglRenderer() ?: return
-        egl.postOrRun {
-            val drawer = runCatching {
-                EglRenderer::class.java.getDeclaredField("drawer").apply { isAccessible = true }.get(egl)
-            }.getOrNull()
-            if (drawer is FsrDrawer) drawer.updateOptions(options)
-        }
     }
 
     private fun applyPreferredFrameRate() {
@@ -274,15 +284,13 @@ class StreamVideoView(
         SurfaceViewRenderer::class.java.getDeclaredField("eglRenderer").apply { isAccessible = true }.get(renderer) as? EglRenderer
     }.getOrNull()
 
-    private fun EglRenderer.postOrRun(action: () -> Unit) {
-        val handler = runCatching {
-            EglRenderer::class.java.getDeclaredField("renderThreadHandler").apply { isAccessible = true }.get(this) as? android.os.Handler
-        }.getOrNull()
-        if (handler != null) handler.post(action) else action()
-    }
-
     companion object {
         private const val TAG = "StreamVideoView"
         private const val ASPECT_21_9 = 21f / 9f
+        const val KEY_DEFAULT_21_9 = "xbox_default_aspect_21_9"
+
+        fun isDefault21x9Enabled(): Boolean = runCatching {
+            MMKV.defaultMMKV().decodeBool(KEY_DEFAULT_21_9, false)
+        }.getOrDefault(false)
     }
 }

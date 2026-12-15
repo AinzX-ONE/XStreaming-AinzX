@@ -22,16 +22,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.tencent.mmkv.MMKV
 import com.xstreaming.R
 import com.xstreaming.core.ui.PadSkin
 import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.SessionTimePosition
 import com.xstreaming.core.ui.UiMode
-import com.xstreaming.settings.AccountDisplay
 import com.xstreaming.settings.GfnPlaytimeState
 import com.xstreaming.settings.GfnServerInfo
 import com.xstreaming.settings.Settings
 import com.xstreaming.settings.XboxPlaytimeState
+import com.xstreaming.settings.ensureMmkvInitialized
 import com.xstreaming.settings.getGfnAccountStatus
 import com.xstreaming.settings.getSettings
 import com.xstreaming.settings.getSystemLocale
@@ -41,6 +42,7 @@ import com.xstreaming.settings.loadGfnServers
 import com.xstreaming.settings.loadXboxPlaytime
 import com.xstreaming.settings.resetSettings
 import com.xstreaming.settings.saveSettings
+import com.xstreaming.stream.ui.video.StreamVideoView
 import kotlinx.coroutines.launch
 
 enum class SettingsLane { COMMON, XBOX, GFN }
@@ -353,6 +355,11 @@ private fun LazyListScope.xboxLane(
 
     item { SectionLabel(stringResource(R.string.SectionVideo)) }
     laneCard(XboxAccent) {
+        val context = LocalContext.current
+        var default21x9 by remember {
+            ensureMmkvInitialized(context)
+            mutableStateOf(StreamVideoView.isDefault21x9Enabled())
+        }
         val resolutions = listOf(
             SettingOption(720.0, "720p"),
             SettingOption(1080.0, "1080p"),
@@ -379,17 +386,15 @@ private fun LazyListScope.xboxLane(
             onChange = { v -> update { it.copy(codec = v) } },
             accent = XboxAccent,
         )
-        ChoiceRow(
-            title = "Rasio & Posisi Layar Xbox",
-            description = "Pilih 21:9 Ultrawide untuk layar penuh tanpa memotong HUD, atau 16:9 standar.",
-            options = listOf(
-                SettingOption("center", "16:9 Center (Default)"),
-                SettingOption("21:9", "21:9 (Ultrawide)"),
-                SettingOption("top", "16:9 Top"),
-                SettingOption("bottom", "16:9 Bottom"),
-            ),
-            value = settings.screenPosition,
-            onChange = { v -> update { it.copy(screenPosition = v) } },
+        ToggleRow(
+            title = "Rasio Layar 21:9 (Ultrawide)",
+            description = "Gunakan rasio layar penuh 21:9 secara otomatis saat memulai stream tanpa memotong HUD.",
+            checked = default21x9,
+            onCheckedChange = { enabled ->
+                default21x9 = enabled
+                ensureMmkvInitialized(context)
+                runCatching { MMKV.defaultMMKV().encode(StreamVideoView.KEY_DEFAULT_21_9, enabled) }
+            },
             accent = XboxAccent,
         )
     }

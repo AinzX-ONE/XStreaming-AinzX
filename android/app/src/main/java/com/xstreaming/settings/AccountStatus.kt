@@ -1,20 +1,13 @@
 package com.xstreaming.settings
 
 import android.content.Context
+import android.content.Intent
+import android.os.Process
 import com.tencent.mmkv.MMKV
 import com.xstreaming.R
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Read-only Kotlin port of the account-status logic
- * src/pages/settings/model/useSettingsScreen.ts and
- * src/entities/gfn-account/model/auth.ts compute for the GFN/Xbox account
- * rows -- whether each is signed in, and what name/plan to show.
- *
- * Extended with [XboxProfileManager] so multiple Xbox accounts can be saved,
- * switched with one tap, and managed without losing tokens.
- */
 data class AccountDisplay(val signedIn: Boolean, val userName: String?, val planTitle: String?)
 
 data class SavedXboxProfile(
@@ -81,11 +74,6 @@ fun getXboxAccountStatus(context: Context): AccountDisplay {
     return display
 }
 
-/**
- * Multi-profile vault for Xbox accounts.
- * Stores snapshots of `"user.tokenstore"` and `"xbox.profile.cache"` in private SharedPreferences
- * so users can add multiple Xbox accounts and switch between them instantaneously.
- */
 object XboxProfileManager {
     private const val PREFS_NAME = "xstreaming_xbox_profiles_v1"
     private const val KEY_PROFILES_JSON = "saved_profiles"
@@ -226,6 +214,13 @@ object XboxProfileManager {
     fun removeProfile(context: Context, profileId: String) {
         val remaining = getSavedProfiles(context).filterNot { it.id == profileId }
         persistProfiles(context, remaining)
+    }
+
+    fun restartApp(context: Context) {
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        context.startActivity(intent)
+        Process.killProcess(Process.myPid())
     }
 
     private fun writeMmkvString(context: Context, key: String, value: String?) {

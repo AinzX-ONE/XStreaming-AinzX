@@ -49,7 +49,6 @@ import com.xstreaming.core.ui.tvFocusRing
 import com.xstreaming.library.CatalogPreference
 import com.xstreaming.library.TitleLauncher
 import com.xstreaming.settings.XboxProfileManager
-import com.xstreaming.settings.ui.restartAppDelayed
 
 @Composable
 internal fun ProviderSection(
@@ -134,7 +133,7 @@ internal fun ProviderSection(
                                 )
                                 .clickable(enabled = !selected, role = Role.Button) {
                                     if (XboxProfileManager.switchToProfile(context, profile.id)) {
-                                        restartAppDelayed(context)
+                                        XboxProfileManager.restartApp(context)
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
