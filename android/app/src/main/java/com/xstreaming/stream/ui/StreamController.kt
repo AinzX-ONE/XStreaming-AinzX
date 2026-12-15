@@ -1070,8 +1070,9 @@ internal class StreamController(
     /** The player chose Disconnect (rail, notification, or a QUIT dialog button). */
     fun disconnect() {
         StreamTrace.step(request, "screen: disconnect")
-        stopSession()
+        // Leave first: the screen pops at once, the session is released right after (its slow parts run in the background).
         exit()
+        stopSession()
     }
 
     private fun stopSession() {

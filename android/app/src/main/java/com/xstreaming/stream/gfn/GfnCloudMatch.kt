@@ -672,6 +672,42 @@ class GfnCloudMatchApi(
     }
 
     /**
+     * Whether the session behind [session] still exists (GET /v2/session/{id}, one quick attempt, no
+     * retries). Never throws: any failure is [GfnLiveness.UNKNOWN].
+     */
+    suspend fun liveness(session: GfnCloudMatchSession, token: String): GfnLiveness {
+        val base = session.streamingBaseUrl.ifEmpty { GfnCloudMatchCodec.DEFAULT_BASE_URL }
+        val result = try {
+            val request = Request.Builder()
+                .url("$base/v2/session/${session.sessionId}")
+                .headers(GfnCloudMatchCodec.headers(token, session.clientId, session.deviceId, includeOrigin = false))
+                .get()
+                .build()
+            withContext(Dispatchers.IO) {
+                quickClient.newCall(request).execute().use { response ->
+                    val code = response.code
+                    val text = response.body?.string().orEmpty()
+                    val status = if (code in 200..299) {
+                        runCatching {
+                            JsonParser.parseString(text).asJsonObject.getAsJsonObject("session")?.get("status")?.asInt
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                    GfnDropPolicy.liveness(code, status)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trace("liveness failed: ${e.javaClass.simpleName}")
+            GfnLiveness.UNKNOWN
+        }
+        trace("liveness ${session.sessionId.take(8)}: $result")
+        return result
+    }
+
+    /**
      * Resume a running session (PUT on the game server's own address) and
      * return it as the same [GfnCloudMatchSession] a create would give, so the
      * caller can go straight to signaling once it is ready.

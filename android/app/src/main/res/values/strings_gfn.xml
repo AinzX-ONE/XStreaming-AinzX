@@ -7,5 +7,6 @@
     <string name="gfn_ready_notify_body">Your session is ready — tap to start.</string>
     <string name="gfn_disconnect">Disconnect</string>
     <string name="gfn_sign_in_required">Sign in to GeForce NOW to play this game.</string>
+    <string name="gfn_session_ended">Disconnected because the session has ended</string>
     <string name="gfn_taken_over">Disconnected because another device took over this session</string>
 </resources>

@@ -45,3 +45,67 @@ object GfnTakeover {
         GfnOwnership.UNKNOWN -> !connectionLost
     }
 }
+
+/** What a CloudMatch session lookup says about whether the session is still there. */
+enum class GfnLiveness {
+    /** The server still has the session in a state a stream can run in. */
+    LIVE,
+
+    /** The server says the session is gone (404/410) or in an end state. */
+    GONE,
+
+    /** Not decided: the lookup failed, timed out or said something else. */
+    UNKNOWN,
+}
+
+/** What a stream whose peer connection just dropped does next, from what the server says. */
+enum class GfnDropAction {
+    /** Nothing decided: wait out the short grace, then reconnect (a transient network drop). */
+    WAIT,
+
+    /** Another device owns the session now: end at once, no reconnect, no delete. */
+    END_TAKEN_OVER,
+
+    /** The session no longer exists on the server: end at once, no reconnect, no delete. */
+    END_SESSION_GONE,
+}
+
+/**
+ * Decides how long a dropped GFN stream keeps trying. A transient drop (a path change, a radio
+ * idling) heals within seconds, so those wait and reconnect; a drop whose cause is on the server
+ * side (the session was taken over or ended) never heals, and waiting out the grace and every
+ * reconnect attempt only keeps the player on a frozen screen.
+ */
+object GfnDropPolicy {
+    // "Expected HTTP 101 response but was '404 Not Found'" (a failed WebSocket upgrade).
+    private val UPGRADE_STATUS = Regex("""was '(\d{3})\b""")
+
+    /** The HTTP status named by a signaling failure message, if it names one. */
+    fun httpCodeOf(detail: String?): Int? =
+        detail?.let { UPGRADE_STATUS.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+
+    /** 404/410: the server does not know the session (or its signaling route) any more. */
+    fun goneByHttp(httpCode: Int?): Boolean = httpCode == 404 || httpCode == 410
+
+    /** A signaling failure that says the session is gone: re-signalling can not succeed. */
+    fun signalingSaysGone(detail: String?): Boolean = goneByHttp(httpCodeOf(detail))
+
+    /**
+     * What a GET of the session said: [httpCode] of the answer (null when there was none) and the
+     * CloudMatch [sessionStatus] of a 2xx body (1 setup, 2 ready, 3 streaming, above that an end state
+     * or cleanup: no stream can run in it).
+     */
+    fun liveness(httpCode: Int?, sessionStatus: Int?): GfnLiveness = when {
+        goneByHttp(httpCode) -> GfnLiveness.GONE
+        httpCode == null || httpCode !in 200..299 -> GfnLiveness.UNKNOWN
+        sessionStatus == null -> GfnLiveness.UNKNOWN
+        sessionStatus > 3 -> GfnLiveness.GONE
+        else -> GfnLiveness.LIVE
+    }
+
+    fun afterDrop(ownership: GfnOwnership, liveness: GfnLiveness): GfnDropAction = when {
+        ownership == GfnOwnership.TAKEN_OVER -> GfnDropAction.END_TAKEN_OVER
+        liveness == GfnLiveness.GONE -> GfnDropAction.END_SESSION_GONE
+        else -> GfnDropAction.WAIT
+    }
+}

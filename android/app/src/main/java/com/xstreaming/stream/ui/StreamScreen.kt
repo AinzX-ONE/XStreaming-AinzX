@@ -72,7 +72,8 @@ internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExi
         controller.start()
         onDispose { controller.close() }
     }
-    StreamWindowEffect(isTv)
+    // Landscape only once the stream is live: the queue / connecting screen stays as the player holds the phone.
+    StreamWindowEffect(isTv, landscape = controller.everConnected)
 
     val settings by container.settings.settings.collectAsState()
     val padSkin = PadSkin.fromKey(settings.padSkin)

@@ -25,14 +25,22 @@ internal fun Context.findActivity(): Activity? {
 }
 
 /**
- * While the stream screen is shown: landscape (phones/tablets only, as
- * RN's Orientation.lockToLandscape skipped TVs), immersive full screen
- * drawn under the cutout, and the screen kept on. Everything is put back
- * when the screen leaves.
+ * While the stream screen is shown: immersive full screen drawn under the cutout, and the screen
+ * kept on; and, once the stream is live ([landscape]), landscape (phones/tablets only, as RN's
+ * Orientation.lockToLandscape skipped TVs). The waiting screen (queue, connecting) keeps the
+ * orientation the player came in with. Everything is put back when the screen leaves.
  */
 @Composable
-internal fun StreamWindowEffect(isTelevision: Boolean) {
+internal fun StreamWindowEffect(isTelevision: Boolean, landscape: Boolean = true) {
     val context = LocalContext.current
+    // Once live, the lock stays for the rest of the screen's life (a reconnect must not flip back to portrait).
+    DisposableEffect(context, isTelevision, landscape) {
+        val activity = context.findActivity()
+        if (activity != null && !isTelevision && landscape) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        onDispose { }
+    }
     DisposableEffect(context, isTelevision) {
         val activity = context.findActivity()
         if (activity == null) {
@@ -44,9 +52,6 @@ internal fun StreamWindowEffect(isTelevision: Boolean) {
                 window.attributes.layoutInDisplayCutoutMode
             } else {
                 0
-            }
-            if (!isTelevision) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

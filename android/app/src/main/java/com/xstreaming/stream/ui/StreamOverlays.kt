@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -113,7 +116,7 @@ internal fun StreamHandshakeOverlay(
     Box(Modifier.fillMaxSize().background(Palette.black)) {
         GlowBackdrop(meta.accent)
         Row(
-            Modifier.align(Alignment.TopStart).padding(24.dp)
+            Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.displayCutout).padding(24.dp)
                 .background(Palette.surface.copy(alpha = 0.7f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -310,6 +310,45 @@ class GfnStreamSession(
         endAfterDrop(appContext.getString(R.string.gfn_taken_over))
     }
 
+    // Set once the server is known to have ended the session: nothing to reconnect to or delete.
+    @Volatile private var sessionGone = false
+
+    private fun markSessionGone(where: String) {
+        sessionGone = true
+        StreamTrace.step(request, "session gone ($where): ending without reconnect, not deleting it")
+        endAfterDrop(appContext.getString(R.string.gfn_session_ended))
+    }
+
+    // Asked as soon as the peer drops (in parallel with the grace): a session another device took over
+    // or the server ended never comes back, so there is no reason to keep the player waiting for it.
+    private var dropProbeJob: Job? = null
+
+    private fun startDropProbe() {
+        if (!everStreamed || stopped.get() || dropProbeJob?.isActive == true) return
+        val session = synchronized(cloudSessionLock) { cloudSession } ?: return
+        val jwt = token ?: return
+        dropProbeJob = scope.launch {
+            val ownership = cloudMatch.ownership(session, jwt)
+            val liveness = if (ownership == GfnOwnership.TAKEN_OVER) GfnLiveness.UNKNOWN else cloudMatch.liveness(session, jwt)
+            // The peer healed (or the stream was left) while the answers were on the way.
+            if (stopped.get() || peerConnected || stateFlow.value is StreamState.Ended) return@launch
+            when (GfnDropPolicy.afterDrop(ownership, liveness)) {
+                GfnDropAction.END_TAKEN_OVER -> {
+                    disconnectGraceJob?.cancel()
+                    disconnectGraceJob = null
+                    markTakenOver("drop probe")
+                }
+                GfnDropAction.END_SESSION_GONE -> {
+                    disconnectGraceJob?.cancel()
+                    disconnectGraceJob = null
+                    markSessionGone("drop probe")
+                }
+                GfnDropAction.WAIT ->
+                    StreamTrace.step(request, "drop probe: ownership=$ownership liveness=$liveness, waiting for the peer to heal")
+            }
+        }
+    }
+
     private fun endAfterDrop(detail: String?) {
         stopKeepAlive()
         cancelReadyNotification()
@@ -371,6 +410,12 @@ class GfnStreamSession(
             GfnConnectionState.FAILED -> {
                 // Terminal ICE/peer state: no grace period.
                 clearDisconnectGrace()
+                // A signaling route the server answers 404/410 for belongs to a session that is gone
+                // (ended, or moved to another device): every reconnect would get the same answer.
+                if (everStreamed && GfnDropPolicy.signalingSaysGone(detail)) {
+                    markSessionGone("signaling HTTP ${GfnDropPolicy.httpCodeOf(detail)}")
+                    return
+                }
                 if (tryReconnect("ice failed")) return
                 stopKeepAlive()
                 cancelReadyNotification()
@@ -383,6 +428,7 @@ class GfnStreamSession(
                 // close; CONNECTED cancels this. The latest reason wins.
                 peerConnected = false
                 disconnectDetail = detail ?: "disconnected"
+                startDropProbe()
                 if (disconnectGraceJob == null) {
                     disconnectGraceJob = scope.launch {
                         delay(DISCONNECT_GRACE_MS)
@@ -408,6 +454,8 @@ class GfnStreamSession(
     private fun clearDisconnectGrace() {
         disconnectGraceJob?.cancel()
         disconnectGraceJob = null
+        dropProbeJob?.cancel()
+        dropProbeJob = null
     }
 
     // ---- video ----
@@ -627,7 +675,11 @@ class GfnStreamSession(
         val c = client
         client = null
         scope.cancel()
-        safe { c?.dispose() }
+        // Closing the peer connection takes a while; the screen must not wait for it.
+        if (c != null) {
+            StreamTrace.step(request, "stop: peer connection disposed in the background")
+            CoroutineScope(Dispatchers.Default + NonCancellable).launch { safe { c.dispose() } }
+        }
         // Free the seat on NVIDIA's side, also when cancelled mid-queue (unless another device took it over).
         releaseCloudSession(checkOwnership = everStreamed, connectionLost = connectionLost)
     }
@@ -649,7 +701,12 @@ class GfnStreamSession(
         }
         val jwt = token ?: return
         val alreadyTakenOver = takenOver
+        val alreadyGone = sessionGone
         CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+            if (alreadyGone) {
+                StreamTrace.step(request, "skip delete: the session is already gone")
+                return@launch
+            }
             // A stream that was live may have been claimed by another device: deleting the session
             // would end that device's game. A launch that never streamed owns its session outright.
             if (checkOwnership) {

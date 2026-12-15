@@ -5,5 +5,6 @@
     <string name="gfn_ready_notify_body">順番が来ました。タップして開始します。</string>
     <string name="gfn_disconnect">切断</string>
     <string name="gfn_sign_in_required">このゲームを遊ぶには GeForce NOW にサインインしてください。</string>
+    <string name="gfn_session_ended">セッションが終了したため、切断しました</string>
     <string name="gfn_taken_over">別の端末で接続されたため、切断しました(セッションは終了していません)</string>
 </resources>
