@@ -301,7 +301,7 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
             if (fw > 0 && fh > 0) {
                 val frameAspect = if (rot % 180 == 0) fw / fh.toFloat() else fh / fw.toFloat()
                 is21x9 = pos == ScreenPosition.RATIO_21_9
-                val targetAspect = if (is21x9) ASPECT_21_9 else frameAspect
+                val targetAspect = if (is21x9) (21f / 9f) else frameAspect
                 val size = RendererCommon.getDisplaySize(ScalingType.SCALE_ASPECT_FIT, targetAspect, width, height)
                 val verticalSpace = height - size.y
                 left = (width - size.x) / 2
