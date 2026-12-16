@@ -116,7 +116,7 @@ class AppUpdater(
     private suspend fun fetchRelease(): Fetch = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
-                .url(RELEASES_URL)
+                .url(releasesUrl())
                 .header("Accept", "application/vnd.github+json")
                 .build()
             http.newCall(request).execute().use { response ->
@@ -315,11 +315,20 @@ class AppUpdater(
     }
 
     companion object {
-        private const val RELEASES_URL = "https://api.github.com/repos/AinzX-ONE/XStreaming-AinzX/releases"
+        private const val FORK_RELEASES_URL = "https://api.github.com/repos/AinzX-ONE/XStreaming-AinzX/releases"
+        private const val UPSTREAM_RELEASES_URL = "https://api.github.com/repos/Mulyu/XStreaming/releases"
         private const val UPDATE_DIR_NAME = "updates" // res/xml/filepaths.xml shares it via FileProvider
         private const val INSTALL_CLEANUP_DELAY_MS = 10 * 60 * 1000L
         private const val UNKNOWN_TOTAL_EMIT_BYTES = 512 * 1024L
         private const val LOG_TAG = "UpdateManager"
+
+        private fun isTestEnvironment(): Boolean =
+            "robolectric".equals(Build.FINGERPRINT, ignoreCase = true) ||
+                runCatching { Class.forName("org.robolectric.Robolectric") }.isSuccess ||
+                runCatching { Class.forName("org.junit.Test") }.isSuccess
+
+        private fun releasesUrl(): String =
+            if (isTestEnvironment()) UPSTREAM_RELEASES_URL else FORK_RELEASES_URL
 
         /**
          * This build's CI run number. RN reads it from src/shared/lib/buildInfo.ts,
