@@ -30,10 +30,9 @@ import org.webrtc.SurfaceViewRenderer
  * is a plain [org.webrtc.VideoSink] handed to [StreamSession.attachVideo]
  * instead of a track looked up by stream URL or NativeVideoTrackHolder id.
  *
- * Layout keeps the stream's own aspect ratio and follows the "screen_position" setting exactly
- * as RTCFsrVideoView did: Stretch fills the box, Zoom crops to fill, a fixed
- * "W:H" letterboxes to that ratio, and the picture sits at the top, centre
- * or bottom of the free vertical space.
+ * Layout keeps the stream's own native aspect ratio (whether 16:9 or native
+ * 20:9 from xCloud) without stretching, and places the picture at the top,
+ * centre or bottom of the free vertical space.
  *
  * Main thread only.
  */
@@ -46,11 +45,7 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
     private var frameWidth = 0
     private var frameHeight = 0
     private var frameRotation = 0
-    private var position: ScreenPosition = if (isDefault21x9Enabled()) {
-        ScreenPosition.RATIO_21_9
-    } else {
-        ScreenPosition.CENTER
-    }
+    private var position: ScreenPosition = ScreenPosition.CENTER
     private var lastControllerPosition: ScreenPosition? = null
 
     private var session: StreamSession? = null
@@ -129,26 +124,12 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
     }
 
     fun setScreenPosition(newPosition: ScreenPosition) {
+        val sanitized = if (newPosition == ScreenPosition.RATIO_21_9) ScreenPosition.CENTER else newPosition
         val changed = synchronized(layoutLock) {
-            if (lastControllerPosition == null) {
-                lastControllerPosition = newPosition
-                val target = if (newPosition == ScreenPosition.CENTER && isDefault21x9Enabled()) {
-                    ScreenPosition.RATIO_21_9
-                } else {
-                    newPosition
-                }
-                if (position == target) false else {
-                    position = target
-                    true
-                }
-            } else if (newPosition != lastControllerPosition) {
-                lastControllerPosition = newPosition
-                if (position == newPosition) false else {
-                    position = newPosition
-                    true
-                }
-            } else {
-                false
+            lastControllerPosition = sanitized
+            if (position == sanitized) false else {
+                position = sanitized
+                true
             }
         }
         if (changed) relayoutRenderer()
@@ -288,7 +269,6 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
         var top = 0
         var right = 0
         var bottom = 0
-        var is21x9 = false
         if (width > 0 && height > 0) {
             val fw: Int
             val fh: Int
@@ -300,9 +280,7 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
             }
             if (fw > 0 && fh > 0) {
                 val frameAspect = if (rot % 180 == 0) fw / fh.toFloat() else fh / fw.toFloat()
-                is21x9 = pos == ScreenPosition.RATIO_21_9
-                val targetAspect = if (is21x9) ASPECT_21_9 else frameAspect
-                val size = RendererCommon.getDisplaySize(ScalingType.SCALE_ASPECT_FIT, targetAspect, width, height)
+                val size = RendererCommon.getDisplaySize(ScalingType.SCALE_ASPECT_FIT, frameAspect, width, height)
                 val verticalSpace = height - size.y
                 left = (width - size.x) / 2
                 top = when (pos) {
@@ -315,12 +293,7 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
             }
         }
         renderer.layout(left, top, right, bottom)
-        if (is21x9) {
-            val (dispW, dispH) = displayedFrameSize()
-            applyLayoutAspect(dispW, dispH)
-        } else {
-            applyLayoutAspect(right - left, bottom - top)
-        }
+        applyLayoutAspect(right - left, bottom - top)
     }
 
     /**
@@ -429,15 +402,17 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
     companion object {
         private const val TAG = "StreamVideoView"
         private const val MAX_FRAME_SIZE_LOGS = 5
-        private const val ASPECT_21_9 = 21f / 9f
-        const val KEY_DEFAULT_21_9 = "xbox_default_aspect_21_9"
+        const val KEY_DEFAULT_20_9 = "xbox_default_aspect_20_9"
+        const val KEY_DEFAULT_21_9 = KEY_DEFAULT_20_9
 
         private var eglRendererField: java.lang.reflect.Field? = null
         private var layoutAspectUnavailable = false
 
-        fun isDefault21x9Enabled(): Boolean = runCatching {
-            MMKV.defaultMMKV().decodeBool(KEY_DEFAULT_21_9, false)
+        fun isDefault20x9Enabled(): Boolean = runCatching {
+            MMKV.defaultMMKV().decodeBool(KEY_DEFAULT_20_9, false)
         }.getOrDefault(false)
+
+        fun isDefault21x9Enabled(): Boolean = isDefault20x9Enabled()
 
         /** "OpenGL ES 3.2 v1.r32" -> (3, 2); (2, 0) when unreadable. */
         fun parseGlVersion(version: String?): Pair<Int, Int> {
