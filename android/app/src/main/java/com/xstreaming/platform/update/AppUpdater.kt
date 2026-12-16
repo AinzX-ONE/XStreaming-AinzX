@@ -78,11 +78,9 @@ class AppUpdater(
     @Volatile
     private var pendingApk: Pair<File, UpdateInfo>? = null
 
-    /** Checks once per process, like the RN app's mount-time check. */
+    /** Startup auto-check disabled so custom fork builds do not prompt to overwrite with upstream releases. */
     suspend fun checkOnce() {
-        if (checked) return
         checked = true
-        check()?.let { publishAvailable(it) }
     }
 
     /** Offers [info] unless a download/install is already running; false when it was left alone. */
@@ -114,7 +112,6 @@ class AppUpdater(
     }
 
     private suspend fun fetchRelease(): Fetch = withContext(Dispatchers.IO) {
-        if (true) return@withContext Fetch.UpToDate
         try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
