@@ -7,15 +7,28 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,9 +40,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.xstreaming.R
 import com.xstreaming.app.AppContainer
 import com.xstreaming.auth.GfnAccountState
@@ -45,7 +63,6 @@ import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.rememberIsTelevision
 import com.xstreaming.core.ui.requestFocusSafely
 import com.xstreaming.library.detail.DetailActions
-import com.xstreaming.library.detail.GfnAccessInfo
 import com.xstreaming.library.detail.DetailMedia
 import com.xstreaming.library.detail.DetailModel
 import com.xstreaming.library.detail.DetailPhone
@@ -53,6 +70,7 @@ import com.xstreaming.library.detail.DetailRatings
 import com.xstreaming.library.detail.DetailTexts
 import com.xstreaming.library.detail.DetailTv
 import com.xstreaming.library.detail.FocusTrace
+import com.xstreaming.library.detail.GfnAccessInfo
 import com.xstreaming.library.detail.OpenGuard
 import com.xstreaming.library.detail.PlayTarget
 import com.xstreaming.library.detail.PriceBar
@@ -69,7 +87,10 @@ import com.xstreaming.library.detail.swallowConfirmWhile
 import com.xstreaming.platform.PlatformModule
 import com.xstreaming.platform.launch.TitleLaunch
 import com.xstreaming.platform.launch.TitleShortcuts
+import com.xstreaming.settings.SavedXboxProfile
+import com.xstreaming.settings.XboxProfileManager
 import com.xstreaming.settings.getSettings
+import com.xstreaming.settings.getXboxAccountStatus
 import com.xstreaming.settings.ui.GfnSignInDialog
 import com.xstreaming.stream.StreamRequest
 import kotlinx.coroutines.launch
@@ -154,6 +175,11 @@ internal fun TitleDetailScreen(
 
     // A GFN launch waiting on the sign-in dialog.
     var pendingGfn by remember { mutableStateOf<CatalogPreference.Gfn?>(null) }
+    // Quick Xbox profile picker when multiple Xbox accounts are saved.
+    var showXboxProfilePicker by remember { mutableStateOf(false) }
+    var savedXboxProfiles by remember { mutableStateOf<List<SavedXboxProfile>>(emptyList()) }
+    var activeXboxProfileId by remember { mutableStateOf<String?>(null) }
+
     var gfnExpanded by rememberSaveable { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable { mutableStateOf(false) }
     var heroIndex by rememberSaveable { mutableStateOf(0) }
@@ -163,6 +189,18 @@ internal fun TitleDetailScreen(
     fun play(choice: CatalogPreference) {
         val playable = catalogTitle ?: return
         library.launch(playable, choice)?.let(onPlay)
+    }
+
+    fun playXcloudWithProfileChoice() {
+        runCatching { getXboxAccountStatus(context) }
+        val profiles = runCatching { XboxProfileManager.getSavedProfiles(context) }.getOrDefault(emptyList())
+        if (profiles.size > 1) {
+            savedXboxProfiles = profiles
+            activeXboxProfileId = runCatching { XboxProfileManager.getActiveProfileId(context) }.getOrNull()
+            showXboxProfilePicker = true
+        } else {
+            play(CatalogPreference.Xcloud)
+        }
     }
 
     fun playGfn(variant: GfnVariant) {
@@ -259,7 +297,7 @@ internal fun TitleDetailScreen(
     fun playRemembered() {
         val available = preference != null && TitleLauncher.isPreferenceAvailable(title, preference)
         when (val target = PlayTarget.resolve(preference, available)) {
-            PlayTarget.Xcloud -> play(CatalogPreference.Xcloud)
+            PlayTarget.Xcloud -> playXcloudWithProfileChoice()
             is PlayTarget.Gfn -> {
                 val variant = title.gfn?.variants?.firstOrNull { it.store == target.store && it.appId == target.gfnId }
                 if (variant != null) playGfn(variant) else showProviders()
@@ -317,7 +355,7 @@ internal fun TitleDetailScreen(
         onOpenViewer = { if (media.isNotEmpty()) viewerAt = it },
         onToggleDescription = { descriptionExpanded = !descriptionExpanded },
         providers = ProviderActions(
-            onPlayXcloud = { play(CatalogPreference.Xcloud) },
+            onPlayXcloud = { playXcloudWithProfileChoice() },
             onPlayGfn = ::playGfn,
             onToggleGfn = { gfnExpanded = !gfnExpanded },
             onOpenUrl = ::openUrl,
@@ -347,6 +385,122 @@ internal fun TitleDetailScreen(
             startIndex = start,
             onPage = { heroIndex = it; userTouched = true },
             onClose = { viewerAt = null },
+        )
+    }
+
+    if (showXboxProfilePicker) {
+        val xboxGreen = Palette.Provider.xbox
+        AlertDialog(
+            onDismissRequest = { showXboxProfilePicker = false },
+            containerColor = Palette.surface,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Pilih Profil Xbox",
+                        color = Palette.text,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Pilih akun untuk memainkan ${title.title}",
+                        color = Palette.textSoft,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    savedXboxProfiles.forEach { profile ->
+                        val isCurrent = profile.id == activeXboxProfileId
+                        val cardShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(if (isCurrent) xboxGreen.copy(alpha = 0.14f) else Palette.surfaceHigh)
+                                .border(
+                                    width = if (isCurrent) 1.5.dp else 1.dp,
+                                    color = if (isCurrent) xboxGreen else Palette.text.copy(alpha = 0.08f),
+                                    shape = cardShape,
+                                )
+                                .clickable(role = Role.Button) {
+                                    showXboxProfilePicker = false
+                                    if (!isCurrent) {
+                                        val switched = XboxProfileManager.switchToProfile(context, profile.id)
+                                        if (switched) {
+                                            runCatching { container.auth.reload() }
+                                            Toast.makeText(
+                                                context,
+                                                "Profil aktif: ${profile.gamertag}",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                    play(CatalogPreference.Xcloud)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isCurrent) xboxGreen.copy(alpha = 0.24f) else Palette.surface),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = null,
+                                    tint = if (isCurrent) xboxGreen else Palette.textSoft,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.gamertag,
+                                    color = Palette.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = when {
+                                        isCurrent && !profile.planTitle.isNullOrEmpty() -> "Profil aktif · ${profile.planTitle}"
+                                        isCurrent -> "Profil aktif saat ini"
+                                        !profile.planTitle.isNullOrEmpty() -> "Beralih & main · ${profile.planTitle}"
+                                        else -> "Ketuk untuk beralih & main"
+                                    },
+                                    color = if (isCurrent) xboxGreen else Palette.textSoft,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (isCurrent) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Aktif",
+                                    tint = xboxGreen,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showXboxProfilePicker = false }) {
+                    Text("Batal", color = Palette.textSoft)
+                }
+            },
         )
     }
 
