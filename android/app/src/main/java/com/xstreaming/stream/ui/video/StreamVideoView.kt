@@ -301,7 +301,7 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
             if (fw > 0 && fh > 0) {
                 val frameAspect = if (rot % 180 == 0) fw / fh.toFloat() else fh / fw.toFloat()
                 is21x9 = pos == ScreenPosition.RATIO_21_9
-                val targetAspect = if (is21x9) (21f / 9f) else frameAspect
+                val targetAspect = if (is21x9) ASPECT_21_9 else frameAspect
                 val size = RendererCommon.getDisplaySize(ScalingType.SCALE_ASPECT_FIT, targetAspect, width, height)
                 val verticalSpace = height - size.y
                 left = (width - size.x) / 2
@@ -314,4 +314,137 @@ class StreamVideoView(context: Context) : ViewGroup(context) {
                 bottom = top + size.y
             }
         }
-        renderer.layout(left, top,
+        renderer.layout(left, top, right, bottom)
+        if (is21x9) {
+            val (dispW, dispH) = displayedFrameSize()
+            applyLayoutAspect(dispW, dispH)
+        } else {
+            applyLayoutAspect(right - left, bottom - top)
+        }
+    }
+
+    /**
+     * SurfaceViewRenderer crops the frame to its own layout aspect; the picture is already fitted
+     * to the frame's aspect, so the renderer is told the layout's own aspect (RTCFsrVideoView's
+     * EglRenderer#setLayoutAspectRatio override).
+     */
+    private fun applyLayoutAspect(layoutWidth: Int, layoutHeight: Int) {
+        val aspect = if (layoutWidth > 0 && layoutHeight > 0) layoutWidth / layoutHeight.toFloat() else 0f
+        eglRenderer()?.let { runCatching { it.setLayoutAspectRatio(aspect) } }
+    }
+
+    private fun eglRenderer(): EglRenderer? {
+        if (layoutAspectUnavailable) return null
+        return try {
+            val field = eglRendererField ?: SurfaceViewRenderer::class.java.getDeclaredField("eglRenderer")
+                .also { it.isAccessible = true; eglRendererField = it }
+            field.get(renderer) as? EglRenderer
+        } catch (t: Throwable) {
+            layoutAspectUnavailable = true
+            Log.w(TAG, "Cannot override the renderer's layout aspect", t)
+            null
+        }
+    }
+
+    /** Draws OES frames through FSR; everything else (and any FSR failure) through GlRectDrawer. Render thread. */
+    private inner class FsrDrawer : RendererCommon.GlDrawer {
+        override fun drawOes(
+            oesTextureId: Int,
+            texMatrix: FloatArray,
+            frameWidth: Int,
+            frameHeight: Int,
+            viewportX: Int,
+            viewportY: Int,
+            viewportWidth: Int,
+            viewportHeight: Int,
+        ) {
+            if (!fsrEnabled || oesTextureId == 0) {
+                fallback().drawOes(oesTextureId, texMatrix, frameWidth, frameHeight, viewportX, viewportY, viewportWidth, viewportHeight)
+                return
+            }
+            try {
+                if (viewportWidth > 0 && viewportHeight > 0) {
+                    GLES20.glViewport(viewportX, viewportY, viewportWidth, viewportHeight)
+                }
+                ensureFsrInitialized()
+                fsr.setSharpness(fsrSharpness / 10f)
+                if (viewportWidth > 0 && viewportHeight > 0) {
+                    fsr.setSurfaceSize(viewportWidth, viewportHeight)
+                } else if (frameWidth > 0 && frameHeight > 0) {
+                    fsr.setSurfaceSize(frameWidth, frameHeight)
+                }
+                val drawn = fsr.draw(oesTextureId, System.nanoTime() / 1000, frameWidth, frameHeight, texMatrix)
+                if (!drawn) {
+                    fallback().drawOes(oesTextureId, texMatrix, frameWidth, frameHeight, viewportX, viewportY, viewportWidth, viewportHeight)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "FSR draw failed; using the default drawer", t)
+                fallback().drawOes(oesTextureId, texMatrix, frameWidth, frameHeight, viewportX, viewportY, viewportWidth, viewportHeight)
+            }
+        }
+
+        override fun drawRgb(
+            textureId: Int,
+            texMatrix: FloatArray,
+            frameWidth: Int,
+            frameHeight: Int,
+            viewportX: Int,
+            viewportY: Int,
+            viewportWidth: Int,
+            viewportHeight: Int,
+        ) = fallback().drawRgb(textureId, texMatrix, frameWidth, frameHeight, viewportX, viewportY, viewportWidth, viewportHeight)
+
+        override fun drawYuv(
+            yuvTextures: IntArray,
+            texMatrix: FloatArray,
+            frameWidth: Int,
+            frameHeight: Int,
+            viewportX: Int,
+            viewportY: Int,
+            viewportWidth: Int,
+            viewportHeight: Int,
+        ) = fallback().drawYuv(yuvTextures, texMatrix, frameWidth, frameHeight, viewportX, viewportY, viewportWidth, viewportHeight)
+
+        override fun release() {
+            if (fsrInitialized) {
+                runCatching { fsr.release() }
+                fsrInitialized = false
+            }
+            fallbackDrawer?.let { runCatching { it.release() } }
+            fallbackDrawer = null
+        }
+
+        private fun fallback(): GlRectDrawer = fallbackDrawer ?: GlRectDrawer().also { fallbackDrawer = it }
+
+        private fun ensureFsrInitialized() {
+            if (fsrInitialized) return
+            val (major, minor) = parseGlVersion(GLES20.glGetString(GLES20.GL_VERSION))
+            fsr.initialize(major, minor, GLES20.glGetString(GLES20.GL_EXTENSIONS).orEmpty())
+            fsr.setFsrEnabled(fsrEnabled)
+            fsr.setSharpness(fsrSharpness / 10f)
+            fsrInitialized = true
+        }
+    }
+
+    companion object {
+        private const val TAG = "StreamVideoView"
+        private const val MAX_FRAME_SIZE_LOGS = 5
+        private const val ASPECT_21_9 = 21f / 9f
+        const val KEY_DEFAULT_21_9 = "xbox_default_aspect_21_9"
+
+        private var eglRendererField: java.lang.reflect.Field? = null
+        private var layoutAspectUnavailable = false
+
+        fun isDefault21x9Enabled(): Boolean = runCatching {
+            MMKV.defaultMMKV().decodeBool(KEY_DEFAULT_21_9, false)
+        }.getOrDefault(false)
+
+        /** "OpenGL ES 3.2 v1.r32" -> (3, 2); (2, 0) when unreadable. */
+        fun parseGlVersion(version: String?): Pair<Int, Int> {
+            val parts = version?.replace("OpenGL ES", "")?.trim()?.split(' ', '.') ?: return 2 to 0
+            val major = parts.getOrNull(0)?.toIntOrNull() ?: 2
+            val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            return major to minor
+        }
+    }
+}
