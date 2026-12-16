@@ -513,18 +513,18 @@ private fun XboxLane(settings: Settings, update: ((Settings) -> Settings) -> Uni
         value = settings.codec,
         onChange = { v -> update { it.copy(codec = v) } },
     )
-    var default21x9 by remember {
+    var default20x9 by remember {
         ensureMmkvInitialized(context)
-        mutableStateOf(StreamVideoView.isDefault21x9Enabled())
+        mutableStateOf(StreamVideoView.isDefault20x9Enabled())
     }
     SwitchRow(
-        title = "Rasio Layar 21:9 (Ultrawide)",
-        description = "Gunakan rasio layar penuh 21:9 secara otomatis saat memulai stream tanpa memotong HUD.",
-        value = default21x9,
+        title = "Rasio Layar 20:9 (Full Screen)",
+        description = "Minta resolusi native 20:9 (2400x1080) ke server Xbox agar penuh di layar HP tanpa gepeng.",
+        value = default20x9,
         onChange = { enabled ->
-            default21x9 = enabled
+            default20x9 = enabled
             ensureMmkvInitialized(context)
-            runCatching { MMKV.defaultMMKV().encode(StreamVideoView.KEY_DEFAULT_21_9, enabled) }
+            runCatching { MMKV.defaultMMKV().encode(StreamVideoView.KEY_DEFAULT_20_9, enabled) }
         },
     )
 
