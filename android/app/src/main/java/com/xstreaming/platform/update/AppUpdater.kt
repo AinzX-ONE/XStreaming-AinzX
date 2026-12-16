@@ -78,9 +78,11 @@ class AppUpdater(
     @Volatile
     private var pendingApk: Pair<File, UpdateInfo>? = null
 
-    /** Startup auto-check disabled so custom fork builds do not prompt to overwrite with upstream releases. */
+    /** Checks once per process, like the RN app's mount-time check. */
     suspend fun checkOnce() {
+        if (checked) return
         checked = true
+        check()?.let { publishAvailable(it) }
     }
 
     /** Offers [info] unless a download/install is already running; false when it was left alone. */
@@ -313,7 +315,7 @@ class AppUpdater(
     }
 
     companion object {
-        private const val RELEASES_URL = "https://api.github.com/repos/Mulyu/XStreaming/releases"
+        private const val RELEASES_URL = "https://api.github.com/repos/AinzX-ONE/XStreaming-AinzX/releases"
         private const val UPDATE_DIR_NAME = "updates" // res/xml/filepaths.xml shares it via FileProvider
         private const val INSTALL_CLEANUP_DELAY_MS = 10 * 60 * 1000L
         private const val UNKNOWN_TOTAL_EMIT_BYTES = 512 * 1024L
