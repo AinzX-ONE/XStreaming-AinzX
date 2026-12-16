@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import com.xstreaming.stream.ui.video.StreamVideoView
 import java.util.UUID
 
 /** Answers an incoming TransactionStart once: [complete] with content, or [cancel]. */
@@ -174,16 +175,17 @@ class XcloudMessageChannel(
             JsonObject().apply { addProperty("touchInputEnabled", config.touchInputEnabled) },
         )
         sendMessage("/streaming/characteristics/clientdevicecapabilities", JsonObject())
+        val targetWidth = if (StreamVideoView.isDefault20x9Enabled()) 2400 else 1920
         sendMessage(
             "/streaming/characteristics/dimensionschanged",
             JsonObject().apply {
-                addProperty("horizontal", 1920)
+                addProperty("horizontal", targetWidth)
                 addProperty("vertical", 1080)
-                addProperty("preferredWidth", 1920)
+                addProperty("preferredWidth", targetWidth)
                 addProperty("preferredHeight", 1080)
                 addProperty("safeAreaLeft", 0)
                 addProperty("safeAreaTop", 0)
-                addProperty("safeAreaRight", 1920)
+                addProperty("safeAreaRight", targetWidth)
                 addProperty("safeAreaBottom", 1080)
                 addProperty("supportsCustomResolution", true)
             },
