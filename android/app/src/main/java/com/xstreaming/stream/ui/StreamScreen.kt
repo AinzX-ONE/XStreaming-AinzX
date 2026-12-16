@@ -1,458 +1,361 @@
 package com.xstreaming.stream.ui
 
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.ViewConfiguration
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusTarget
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.xstreaming.app.AppContainer
+import androidx.compose.ui.res.stringResource
 import com.xstreaming.R
+import com.xstreaming.stream.StreamSettingId
 import com.xstreaming.core.ui.PadSkin
 import com.xstreaming.core.ui.Palette
 import com.xstreaming.core.ui.SessionTimePosition
-import com.xstreaming.core.ui.requestFocusSafely
-import com.xstreaming.gamepad.model.GamepadLayout
-import com.xstreaming.stream.StreamGameSettings
-import com.xstreaming.stream.StreamSettingId
-import com.xstreaming.stream.StreamSettingRows
-import com.xstreaming.stream.StreamPhase
+import com.xstreaming.core.ui.isTelevision
+import com.xstreaming.gamepad.ui.VirtualGamepadEditor
+import com.xstreaming.stream.StreamPrompt
+import com.xstreaming.stream.StreamRequest
 import com.xstreaming.stream.StreamState
 import com.xstreaming.stream.ui.video.StreamVideoView
-import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalComposeUiApi::class)
+/** Settings value of "resolution" that means the HQ (1080p high bitrate) profile. */
+private const val RESOLUTION_HQ = 1081.0
+
+/**
+ * The stream screen (port of pages/native-stream): the video, the
+ * handshake overlay until it is live, the perf panel, game-time banner,
+ * the control rail (Back or Menu held for 2 s) and the service's prompts.
+ */
 @Composable
-fun StreamScreen(
-    controller: StreamController,
-    onExit: () -> Unit,
-) {
-    val state by controller.state.collectAsState()
-    val perf by controller.perf.collectAsState()
-    val settings by controller.settings.collectAsState()
-    val layout by controller.padLayout.collectAsState()
-    val showPerf by controller.showPerf.collectAsState()
-    val micOn by controller.micOn.collectAsState()
-    val volume by controller.volume.collectAsState()
-    val looping by controller.loopingButtons.collectAsState()
-    val latched by controller.latchedButtons.collectAsState()
-    val mouseSensitivity by controller.mouseSensitivity.collectAsState()
-    val swipeAim by controller.swipeAim.collectAsState()
-    val inputMode by controller.inputMode.collectAsState()
-    val keyboardOpen by controller.keyboardOpen.collectAsState()
-    val editingPad by controller.editingPad.collectAsState()
-    val activePadProfile by controller.activePadProfile.collectAsState()
-    val padProfiles by controller.padProfiles.collectAsState()
-    val coverAvailable by controller.coverAvailable.collectAsState()
-    val coverOn by controller.coverOn.collectAsState()
-    val prompt by controller.prompt.collectAsState()
-    val remainingSeconds by controller.remainingSeconds.collectAsState()
-    val screenPosition by controller.screenPosition.collectAsState()
-    val fsr by controller.fsr.collectAsState()
-    val gameSettings by controller.gameSettings.collectAsState()
-    val railTab by controller.railTab.collectAsState()
-
-    var railOpen by remember { mutableStateOf(false) }
-    var railAutoFocus by remember { mutableStateOf(false) }
-    var quitConfirmOpen by remember { mutableStateOf(false) }
-    var streamAspect by remember { mutableFloatStateOf(16f / 9f) }
-
-    val focusRequester = remember { FocusRequester() }
-    val showExit = prompt == null && (state.phase == StreamPhase.ENDED || state.phase == StreamPhase.FAILED)
-
-    LaunchedEffect(Unit) {
-        controller.start()
-        focusRequester.requestFocusSafely("stream-root")
-    }
-    LaunchedEffect(railOpen, editingPad, quitConfirmOpen, prompt, showExit) {
-        if (!railOpen && !editingPad && !quitConfirmOpen && prompt == null && !showExit) {
-            focusRequester.requestFocusSafely("stream-root-return")
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { controller.release() }
-    }
-
-    val openMenuFromController = {
-        if (!editingPad && prompt == null && !showExit && !quitConfirmOpen) {
-            railAutoFocus = true
-            railOpen = !railOpen
-        }
-    }
-
-    BackHandler(enabled = true) {
-        when {
-            editingPad -> controller.closePadEditor()
-            prompt != null -> prompt?.dismiss?.invoke()
-            quitConfirmOpen -> quitConfirmOpen = false
-            railOpen -> railOpen = false
-            showExit -> {
-                controller.disconnect()
-                onExit()
-            }
-            else -> quitConfirmOpen = true
-        }
-    }
-
+internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExit: () -> Unit) {
     val context = LocalContext.current
-    val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop }
-    val isGfn = controller.isGfn
-    val connected = state.phase == StreamPhase.CONNECTED
+    val activity = remember(context) { context.findActivity() }
+    if (activity == null) {
+        LaunchedEffect(Unit) { onExit() }
+        return
+    }
+    // Fixed for this stream: the controller, window and focus all use the same mode (the UI-mode
+    // setting can't be changed while streaming).
+    val isTv = remember(request) { context.isTelevision() }
+    val exit by rememberUpdatedState(onExit)
+    val controller = remember(request) {
+        StreamController(container, request, activity, isTv) { exit() }
+    }
+    DisposableEffect(controller) {
+        controller.start()
+        onDispose { controller.close() }
+    }
+    // Landscape only once the stream is live: the queue / connecting screen stays as the player holds the phone.
+    StreamWindowEffect(isTv, landscape = controller.everConnected)
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize()
-            .background(Palette.black)
-            .focusRequester(focusRequester)
-            .focusTarget()
-            .pointerInteropFilter { event -> controller.onGenericMotion(event) }
-            .onPreviewKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                if (native.action == KeyEvent.ACTION_UP &&
-                    (native.keyCode == KeyEvent.KEYCODE_BACK || native.keyCode == KeyEvent.KEYCODE_ESCAPE)
-                ) {
-                    return@onPreviewKeyEvent false
-                }
-                if (railOpen || editingPad || quitConfirmOpen || prompt != null || showExit) {
-                    return@onPreviewKeyEvent false
-                }
-                controller.onKeyEvent(native, openMenuFromController)
-            },
+    val settings by container.settings.settings.collectAsState()
+    val padSkin = PadSkin.fromKey(settings.padSkin)
+    val bindings by container.inputBindings.bindings.collectAsState()
+
+    // Physical gamepad / keyboard / mouse.
+    val router = remember(controller) {
+        StreamInputRouter(activity, controller, bindings, settings.deadZone.toFloat(), settings.coop)
+    }
+    DisposableEffect(router) {
+        router.install()
+        onDispose { router.uninstall() }
+    }
+    LaunchedEffect(router, bindings) { router.setBindings(bindings) }
+    LaunchedEffect(router, settings.deadZone) { router.setDeadZone(settings.deadZone.toFloat()) }
+    LaunchedEffect(router) {
+        snapshotFlow { controller.inputActive }.collect { router.refresh() }
+    }
+
+    // Foreground / background (RN AppState).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, controller) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> controller.onForeground()
+                Lifecycle.Event.ON_STOP -> controller.onBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Back opens / closes the control rail instead of leaving the stream.
+    // Before the stream first connects there is nothing to keep: Back
+    // leaves, as in the RN app.
+    BackHandler { if (controller.everConnected) controller.toggleRail() else controller.disconnect() }
+    // Declared later, so it wins while the editor is open: Back leaves the editor unsaved.
+    BackHandler(enabled = controller.padEditorOpen) { controller.closePadEditor() }
+
+    // Android 13+: the background keep-alive notification needs this.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(controller.everConnected) {
+        if (controller.everConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) controller.setMic(true) else controller.showMicFailed()
+    }
+    val toggleMic by rememberUpdatedState<(Boolean) -> Unit> { enable ->
+        if (!enable) {
+            controller.setMic(false)
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            controller.setMic(true)
+        } else {
+            runCatching { micPermission.launch(Manifest.permission.RECORD_AUDIO) }.onFailure { controller.showMicFailed() }
+        }
+    }
+
+    val state = controller.state
+    val streaming = state == StreamState.Streaming
+    val touchMode = controller.inputMode == StreamInputMode.TOUCH
+    val position = ScreenPosition.of(settings.screenPosition)
+    var frameAspect by remember { mutableStateOf(16f / 9f) }
+    var boxWidth by remember { mutableStateOf(0) }
+    var boxHeight by remember { mutableStateOf(0) }
+    var videoView by remember { mutableStateOf<StreamVideoView?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { videoView?.bind(null) }
+    }
+
+    Box(
+        Modifier.fillMaxSize().background(Palette.black).onSizeChanged {
+            boxWidth = it.width
+            boxHeight = it.height
+        },
     ) {
-        val density = LocalDensity.current
-        val surfaceWidthDp = maxWidth.value.toDouble()
-        val surfaceHeightDp = maxHeight.value.toDouble()
-        val surfaceWidthPx = with(density) { maxWidth.toPx() }
-        val surfaceHeightPx = with(density) { maxHeight.toPx() }
-        LaunchedEffect(surfaceWidthDp, surfaceHeightDp) {
-            controller.setSurfaceSize(surfaceWidthDp, surfaceHeightDp)
-        }
-
-        val resolvedLayout = remember(layout, surfaceWidthDp, surfaceHeightDp) {
-            GamepadLayout.resolve(layout, surfaceWidthDp, surfaceHeightDp)
-        }
-
         AndroidView(
             factory = { ctx ->
-                StreamVideoView(
-                    context = ctx,
-                    eglContext = controller.eglContext,
-                    onFirstFrame = controller::onFirstFrameRendered,
-                    onFrameRendered = controller::onFrameRendered,
-                    onFrameSize = { w, h -> if (w > 0 && h > 0) streamAspect = w / h.toFloat() },
-                ).also { controller.attachVideoSink(it) }
-            },
-            update = { view ->
-                view.setScreenPosition(screenPosition)
-                view.setFsr(fsr, settings.fsrDisplayOptions)
-                view.setPreferredFps(if (isGfn) settings.gfnFps.toInt() else 0)
-            },
-            onRelease = { view ->
-                controller.attachVideoSink(null)
-                view.release()
+                StreamVideoView(ctx).also { view ->
+                    view.onFrameSizeChanged = { w, h -> if (w > 0 && h > 0) frameAspect = w.toFloat() / h }
+                    videoView = view
+                }
             },
             modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                view.bind(controller.session)
+                view.setScreenPosition(position)
+                view.setFsr(settings.fsr, settings.fsrDisplayOptions.sharpness.toFloat())
+                view.setTargetFrameRate(controller.targetFrameRate)
+            },
         )
 
-        val videoRect = remember(surfaceWidthPx, surfaceHeightPx, screenPosition, streamAspect) {
-            resolveVideoRect(surfaceWidthPx, surfaceHeightPx, screenPosition, streamAspect)
-        }
-        val touchEnabled = connected && !editingPad && !railOpen && prompt == null && !quitConfirmOpen &&
-            (inputMode == StreamInputMode.TOUCH || (!isGfn && inputMode == StreamInputMode.MOUSE))
-        NativeTouchLayer(
-            enabled = touchEnabled,
-            isGfn = isGfn,
-            videoRect = videoRect,
-            touchSlop = touchSlop,
-            onTouch = controller::onTouchFrame,
-            onMouseMove = controller::onMouseMove,
-            onMouseButton = controller::onMouseButton,
-            onMouseWheel = controller::onMouseWheel,
-        )
-        MouseTrackpadLayer(
-            enabled = connected && !editingPad && !railOpen && prompt == null && !quitConfirmOpen &&
-                isGfn && inputMode == StreamInputMode.MOUSE,
-            sensitivity = mouseSensitivity,
-            touchSlop = touchSlop,
-            onMove = controller::onMouseMove,
-            onButton = controller::onMouseButton,
-            onWheel = controller::onMouseWheel,
-        )
-        if (connected && !editingPad && inputMode == StreamInputMode.GAMEPAD) {
-            val padSkin = PadSkin.fromKey(settings.padSkin)
-            VirtualPadOverlay(
-                layout = resolvedLayout,
-                joystickMode = controller.joystickMode(),
-                looping = looping,
-                latched = latched,
-                swipeAim = swipeAim,
-                skin = padSkin,
-                onPressIn = controller::onVirtualPressIn,
-                onPressOut = controller::onVirtualPressOut,
-                onStick = controller::onVirtualStick,
-                onStickPress = controller::onVirtualStickPress,
-                onSwipe = controller::onSwipeAim,
-                onSwipeEnd = controller::onSwipeAimEnd,
-            )
-        }
-
-        if (connected && showPerf && !editingPad) {
-            PerfOverlay(perf)
-        }
-
-        val sessionTimePosition = SessionTimePosition.resolve(settings.sessionTimePosition)
-        if (connected && !editingPad && sessionTimePosition != SessionTimePosition.OFF) {
-            remainingSeconds?.let { remaining ->
-                if (remaining > 0) SessionTimerChip(remaining, sessionTimePosition)
+        if (streaming && !controller.railOpen) {
+            when (controller.inputMode) {
+                StreamInputMode.TOUCH -> NativeTouchLayer(
+                    rect = resolveVideoRect(boxWidth.toFloat(), boxHeight.toFloat(), position, frameAspect),
+                    onEvents = controller::onTouch,
+                    onCleanup = controller::onTouchCleanup,
+                )
+                StreamInputMode.MOUSE -> if (controller.isGfn) MouseTrackpadLayer(
+                    sensitivity = settings.gfnMouseTrackpadSensitivity.toFloat(),
+                    onPointer = controller::onPointer,
+                    onCleanup = controller::onPointerCleanup,
+                )
+                else -> Unit
             }
         }
-        if (connected && !editingPad && !railOpen) {
-            MenuButton(
-                onTap = {
-                    railAutoFocus = false
-                    railOpen = true
-                },
-                onLongPress = { controller.pressNexus() },
-                modifier = Modifier.align(Alignment.TopStart),
+
+        if (streaming && controller.inputMode == StreamInputMode.GAMEPAD && !controller.padEditorOpen) {
+            VirtualPadLayer(controller, padSkin)
+        }
+
+        // GFN Native touch: the profile's key buttons and the on-screen keyboard over the picture.
+        if (streaming && touchMode && !controller.padEditorOpen) {
+            GfnKeyButtonsForProfile(controller)
+            if (controller.gfnKeyboardOpen) {
+                GfnVirtualKeyboard(
+                    latch = controller.gfnKeys,
+                    onClose = { controller.gfnKeyboardOpen = false },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+        }
+
+        if (controller.showPerf && streaming) {
+            StreamPerfPanel(
+                request = request,
+                stats = controller.stats,
+                fsr = settings.fsr,
+                hq = settings.resolution == RESOLUTION_HQ,
+                modifier = Modifier.align(Alignment.TopCenter),
             )
         }
 
-        if (connected && !editingPad && isGfn && inputMode == StreamInputMode.TOUCH && keyboardOpen) {
-            GfnVirtualKeyboard(
-                onKey = controller::onGfnKeyboardKey,
-                onClose = { controller.setKeyboardOpen(false) },
-                modifier = Modifier.align(Alignment.BottomCenter),
+        controller.gameTimeBannerMinutes?.let { minutes ->
+            GameTimeBanner(minutes, Modifier.align(Alignment.TopCenter).padding(top = 28.dp))
+        }
+
+        controller.timerBanner?.let { banner ->
+            SessionTimerBannerView(banner, Modifier.align(Alignment.TopCenter).padding(top = 28.dp))
+        }
+
+        // The remaining-time clock sits in the corner chosen in Settings (top right by default),
+        // below the stats strip when that shows and the clock is in a top corner.
+        val clock = controller.sessionClockDisplay
+        val clockPlacement = SessionTimePosition.placement(settings.sessionTimePosition, controller.showPerf)
+        if (clock != null && clockPlacement != null && streaming) {
+            StreamSessionClockPill(
+                clock,
+                Modifier
+                    .align(clockPlacement.alignment)
+                    .padding(
+                        top = clockPlacement.topDp.dp,
+                        bottom = clockPlacement.bottomDp.dp,
+                        start = clockPlacement.startDp.dp,
+                        end = clockPlacement.endDp.dp,
+                    ),
             )
         }
 
-        if (!connected && !showExit) {
-            ConnectingOverlay(
-                state = state,
-                isGfn = isGfn,
-                onCancel = {
-                    controller.disconnect()
-                    onExit()
-                },
-                onOpenMenu = {
-                    railAutoFocus = false
-                    railOpen = true
-                },
-            )
+        if (!controller.everConnected && !streaming) {
+            StreamHandshakeOverlay(request, state, onCancel = controller::disconnect)
         }
 
-        if (railOpen) {
+        if (controller.railOpen) {
             StreamControlRail(
                 state = RailState(
-                    connected = connected,
-                    isGfn = isGfn,
-                    inputMode = inputMode,
-                    keyboardOpen = keyboardOpen,
-                    mouseSensitivity = mouseSensitivity,
+                    connected = streaming,
+                    isGfn = controller.isGfn,
+                    inputMode = controller.inputMode,
+                    keyboardOpen = controller.gfnKeyboardOpen,
+                    mouseSensitivity = settings.gfnMouseTrackpadSensitivity.toFloat(),
                     vibration = settings.vibration,
-                    showMic = !isGfn && controller.micAvailable,
-                    micOn = micOn,
-                    volume = volume,
-                    showPerf = showPerf,
-                    coverAvailable = coverAvailable,
-                    coverOn = coverOn,
-                    screenPosition = screenPosition,
-                    fsr = fsr,
-                    tab = railTab,
-                    streamSettings = StreamSettingRows.rowsFor(isGfn, settings, gameSettings),
-                    streamSettingsCustom = StreamSettingRows.hasCustom(isGfn, gameSettings),
+                    showMic = !controller.isGfn || controller.micAvailable,
+                    micOn = controller.micOn,
+                    volume = settings.audioGain.toFloat().coerceIn(0f, 1f),
+                    showPerf = controller.showPerf,
+                    coverAvailable = controller.coverAvailable,
+                    coverOn = controller.coverPresented,
+                    screenPosition = position,
+                    fsr = settings.fsr,
+                    tab = controller.railTab,
+                    streamSettings = controller.streamSettingRows(stringResource(R.string.Auto)),
+                    streamSettingsCustom = controller.hasGameStreamSettings,
                 ),
-                actions = remember(controller) {
-                    ControllerRailActions(controller, closeRail = { railOpen = false }, onExit = onExit)
-                },
-                autoFocus = railAutoFocus,
+                actions = remember(controller) { ControllerRailActions(controller) { enable -> toggleMic(enable) } },
+                autoFocus = isTv || controller.railOpenedByKeys,
             )
         }
 
-        if (editingPad) {
-            val padSkin = PadSkin.fromKey(settings.padSkin)
-            PadEditorOverlay(
-                layout = resolvedLayout,
-                surfaceWidth = surfaceWidthDp,
-                surfaceHeight = surfaceHeightDp,
-                isGfn = isGfn,
-                profileName = activePadProfile,
-                profiles = padProfiles,
-                joystickMode = controller.joystickMode(),
-                swipeAim = swipeAim,
+        when (val prompt = controller.prompts.firstOrNull()) {
+            is StreamPrompt.MessageDialog -> MessagePromptDialog(prompt) { controller.answerMessage(prompt, it) }
+            is StreamPrompt.TextInput -> TextPromptDialog(prompt) { controller.answerText(prompt, it) }
+            else -> Unit
+        }
+
+        controller.notice?.let { notice ->
+            StreamNoticeDialog(
+                notice = notice,
+                onDismiss = controller::dismissNotice,
+                onRetry = controller::retry,
+                onAcceptBattery = controller::acceptBatteryPrompt,
+            )
+        }
+
+        if (controller.padEditorOpen) {
+            VirtualGamepadEditor(
+                store = controller.padProfileStore,
+                profileName = controller.padProfile,
+                profileLabel = request.title.ifEmpty { null },
+                onSave = controller::savePadEditor,
+                onCancel = controller::closePadEditor,
+                onResetToDefault = if (controller.gameProfileKey.isNotEmpty()) controller::resetPadProfile else null,
+                translucent = true,
                 skin = padSkin,
-                onSelectProfile = controller::selectPadProfile,
-                onCreateProfile = controller::createPadProfile,
-                onDeleteProfile = controller::deletePadProfile,
-                onJoystickMode = controller::setJoystickMode,
-                onSwipeAim = controller::setSwipeAim,
-                onSave = controller::savePadLayout,
-                onReset = controller::resetPadProfile,
-                onClose = controller::closePadEditor,
-            )
-        }
-
-        prompt?.let { active ->
-            PromptDialog(
-                prompt = active,
-                onConfirm = { value ->
-                    controller.dismissPrompt()
-                    active.onConfirm(value)
-                },
-                onDismiss = {
-                    controller.dismissPrompt()
-                    active.dismiss()
-                },
-            )
-        }
-
-        if (quitConfirmOpen) {
-            QuitConfirmDialog(
-                onConfirm = {
-                    quitConfirmOpen = false
-                    controller.disconnect()
-                    onExit()
-                },
-                onDismiss = { quitConfirmOpen = false },
-            )
-        }
-
-        if (showExit) {
-            ExitOverlay(
-                state = state,
-                onRetry = { controller.retry() },
-                onExit = {
-                    controller.disconnect()
-                    onExit()
-                },
+                onSkinChange = { skin -> container.settings.update { it.copy(padSkin = skin.key) } },
             )
         }
     }
-
-    RemainingTimeEffect(remainingSeconds) { text -> controller.announce(text) }
 }
 
+/**
+ * The on-screen pad for this game's profile, laid out for the whole screen
+ * (RN Dimensions 'window'); reloaded when the screen size changes or the
+ * profile is saved.
+ */
+@Composable
+private fun VirtualPadLayer(controller: StreamController, skin: PadSkin) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = maxWidth.value.toDouble()
+        val height = maxHeight.value.toDouble()
+        val version = controller.padVersion
+        val layout = remember(width, height, version) { controller.padLayout(width, height) }
+        LaunchedEffect(layout) { controller.usePadLayout(layout) }
+        val swipe = controller.padSwipe
+        VirtualPadOverlay(
+            layout = layout,
+            joystickMode = controller.padJoystickMode,
+            looping = controller.padLooping,
+            latched = controller.padLatched,
+            swipeAim = swipe.sensitivity > 0 && controller.swipeAimGate,
+            onPressIn = controller::padPressIn,
+            onPressOut = controller::padPressOut,
+            onStick = controller::padStick,
+            onStickPress = controller::padStickPress,
+            onSwipe = controller::padSwipeMove,
+            onSwipeEnd = controller::padSwipeEnd,
+            skin = skin,
+        )
+    }
+}
+
+/** The rail's buttons, wired to the controller (settings writes, session calls). */
 private class ControllerRailActions(
     private val controller: StreamController,
-    private val closeRail: () -> Unit,
-    private val onExit: () -> Unit,
+    private val toggleMic: (Boolean) -> Unit,
 ) : RailActions {
-    override fun close() = closeRail()
-    override fun setInputMode(mode: StreamInputMode) = controller.setInputMode(mode)
-    override fun editVirtualGamepad() {
-        closeRail()
-        controller.openPadEditor()
-    }
-    override fun resetVirtualGamepad() = controller.resetPadProfile()
+    override fun close() = controller.closeRail()
+    override fun setInputMode(mode: StreamInputMode) = controller.switchInputMode(mode)
+    override fun editVirtualGamepad() = controller.openPadEditor()
     override fun setMouseSensitivity(value: Float) = controller.setMouseSensitivity(value)
     override fun setKeyboard(open: Boolean) {
-        controller.setKeyboardOpen(open)
-        if (open) closeRail()
+        controller.gfnKeyboardOpen = open
     }
     override fun setVibration(enabled: Boolean) = controller.setVibration(enabled)
-    override fun setMic(enabled: Boolean) = controller.setMicOn(enabled)
+    override fun setMic(enabled: Boolean) = toggleMic(enabled)
     override fun setVolume(value: Float) = controller.setVolume(value)
-    override fun setShowPerf(enabled: Boolean) = controller.setShowPerf(enabled)
+    override fun setShowPerf(enabled: Boolean) {
+        controller.showPerf = enabled
+    }
     override fun setCoverControls(enabled: Boolean) = controller.setCoverControls(enabled)
     override fun setScreenPosition(position: ScreenPosition) = controller.setScreenPosition(position)
     override fun setFsr(enabled: Boolean) = controller.setFsr(enabled)
     override fun cycleStreamSetting(id: StreamSettingId) = controller.cycleStreamSetting(id)
     override fun resetStreamSettings() = controller.resetStreamSettings()
-    override fun selectTab(tab: RailTab) = controller.selectRailTab(tab)
+    override fun selectTab(tab: RailTab) {
+        controller.railTab = tab
+    }
     override fun pressNexus() = controller.pressNexus()
-    override fun disconnect() {
-        closeRail()
-        controller.disconnect()
-        onExit()
-    }
-}
-
-@Composable
-private fun RemainingTimeEffect(remainingSeconds: Int?, onWarn: (String) -> Unit) {
-    var fired by remember { mutableStateOf(emptySet<Int>()) }
-    val warnFive = stringResource(R.string.stream_time_warn_5m)
-    val warnOne = stringResource(R.string.stream_time_warn_1m)
-    LaunchedEffect(remainingSeconds) {
-        val left = remainingSeconds ?: return@LaunchedEffect
-        val threshold = GameTimeWarnings.check(left, fired) ?: return@LaunchedEffect
-        fired = fired + threshold
-        onWarn(if (threshold >= 300) warnFive else warnOne)
-    }
-}
-
-@Composable
-internal fun rememberMenuPress(
-    onTap: () -> Unit,
-    onLongPress: () -> Unit,
-): MenuLongPress {
-    var held by remember { mutableLongStateOf(0L) }
-    val machine = remember(onTap, onLongPress) {
-        MenuLongPress(onLongPress = onLongPress, onTap = onTap)
-    }
-    LaunchedEffect(held) {
-        if (held <= 0L) return@LaunchedEffect
-        delay(1000L)
-        machine.tick(System.currentTimeMillis())
-    }
-    return remember(machine) {
-        object {
-            fun down(now: Long) {
-                held = now
-                machine.down(now)
-            }
-            fun up(now: Long) {
-                held = 0L
-                machine.up(now)
-            }
-            fun cancel() {
-                held = 0L
-                machine.cancel()
-            }
-        }
-    }.let {
-        MenuLongPress(
-            onLongPress = onLongPress,
-            onTap = onTap,
-        )
-    }
-}
-
-internal fun resolveStreamTitle(
-    titleId: String,
-    overrideTitle: String?,
-    cachedTitle: String?,
-    fallback: String,
-): String = listOfNotNull(overrideTitle, cachedTitle, titleId.takeIf { it.isNotEmpty() }, fallback)
-    .first { it.isNotBlank() }
-
-internal fun connectMessageRes(state: StreamState): Int = when (state.phase) {
-    StreamPhase.AUTHENTICATING -> R.string.stream_stage_auth
-    StreamPhase.PROVISIONING -> R.string.stream_stage_provisioning
-    StreamPhase.QUEUED -> R.string.stream_stage_queue
-    StreamPhase.NEGOTIATING -> R.string.stream_stage_offer
-    StreamPhase.CONNECTING_ICE -> R.string.stream_stage_ice
-    StreamPhase.WAITING_MEDIA, StreamPhase.CONNECTED -> R.string.stream_stage_media
-    StreamPhase.RECONNECTING -> R.string.stream_reconnecting
-    StreamPhase.FAILED, StreamPhase.ENDED -> R.string.stream_connecting
+    override fun disconnect() = controller.disconnect()
 }
