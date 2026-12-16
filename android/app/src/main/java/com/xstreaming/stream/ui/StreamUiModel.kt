@@ -52,17 +52,17 @@ fun queueEtaMinutes(state: StreamState): Int? {
 /** The control rail's input choices (StreamControlRail's StreamInputMode). */
 enum class StreamInputMode { OFF, GAMEPAD, MOUSE, TOUCH }
 
-enum class ScreenPosition {
-    CENTER,
-    TOP,
-    BOTTOM,
-    RATIO_21_9,
-}
+enum class ScreenPosition(val key: String) {
+    CENTER("center"),
+    TOP("top"),
+    BOTTOM("bottom"),
+    RATIO_21_9("21:9");
 
     companion object {
         fun of(key: String?): ScreenPosition = values().firstOrNull { it.key == key?.trim() } ?: CENTER
     }
 }
+
 
 data class VideoRect(val x: Float, val y: Float, val width: Float, val height: Float) {
     fun contains(px: Float, py: Float): Boolean = px >= x && px <= x + width && py >= y && py <= y + height
