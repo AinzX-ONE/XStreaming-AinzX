@@ -81,7 +81,11 @@ fun resolveVideoRect(
     streamAspect: Float = 16f / 9f,
 ): VideoRect {
     if (width <= 0f || height <= 0f) return VideoRect(0f, 0f, 1f, 1f)
-    val aspect = if (streamAspect > 0f) streamAspect else 16f / 9f
+        val aspect = when {
+        position == ScreenPosition.RATIO_21_9 -> 21f / 9f
+        streamAspect > 0f -> streamAspect
+        else -> 16f / 9f
+    }
     val containerAspect = width / height
     val fittedWidth = if (containerAspect > aspect) height * aspect else width
     val fittedHeight = if (containerAspect > aspect) height else width / aspect
@@ -89,8 +93,9 @@ fun resolveVideoRect(
     val y = when (position) {
         ScreenPosition.TOP -> 0f
         ScreenPosition.BOTTOM -> verticalSpace
-        ScreenPosition.CENTER -> verticalSpace / 2f
+        ScreenPosition.CENTER, ScreenPosition.RATIO_21_9 -> verticalSpace / 2f
     }
+
     return VideoRect((width - fittedWidth) / 2f, y, fittedWidth, fittedHeight)
 }
 
