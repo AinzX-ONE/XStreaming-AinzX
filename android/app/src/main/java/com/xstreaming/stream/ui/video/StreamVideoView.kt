@@ -1,239 +1,283 @@
 package com.xstreaming.stream.ui.video
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
+import android.opengl.GLES20
 import android.os.Build
-import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
 import com.tencent.mmkv.MMKV
-import com.xstreaming.settings.DisplayOptions
-import com.xstreaming.settings.defaultSettings
+import com.xstreaming.core.diag.Diagnostics
+import com.xstreaming.fsr.FsrVideoProcessor
+import com.xstreaming.stream.StreamSession
 import com.xstreaming.stream.ui.ScreenPosition
+import com.xstreaming.webrtc.EglUtils
 import org.webrtc.EglBase
 import org.webrtc.EglRenderer
 import org.webrtc.GlRectDrawer
 import org.webrtc.RendererCommon
 import org.webrtc.RendererCommon.ScalingType
 import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoFrame
-import org.webrtc.VideoSink
 
 /**
- * Native replacement for RTCFsrVideoView / RTCFsrVideoViewManager: hosts WebRTC's
- * [SurfaceViewRenderer] inside a [ViewGroup] that positions the picture inside the play
- * surface, swaps in [FsrDrawer] when FSR is enabled, and drives frame-rate requests and
- * render-time/first-frame callbacks directly in Kotlin.
+ * The stream's video, rendered through [SurfaceViewRenderer] with the FSR
+ * upscaler ([FsrVideoProcessor]) as its OES drawer. Kotlin port of
+ * com.oney.WebRTCModule.RTCFsrVideoView without React Native: the renderer
+ * is a plain [org.webrtc.VideoSink] handed to [StreamSession.attachVideo]
+ * instead of a track looked up by stream URL or NativeVideoTrackHolder id.
+ *
+ * Layout keeps the stream's own aspect ratio and follows the "screen_position" setting exactly
+ * as RTCFsrVideoView did: Stretch fills the box, Zoom crops to fill, a fixed
+ * "W:H" letterboxes to that ratio, and the picture sits at the top, centre
+ * or bottom of the free vertical space.
+ *
+ * Main thread only.
  */
-class StreamVideoView(
-    context: Context,
-    private val eglContext: EglBase.Context,
-    private val onFirstFrame: () -> Unit,
-    private val onFrameRendered: (renderNanos: Long) -> Unit,
-    private val onFrameSize: (width: Int, height: Int) -> Unit,
-) : ViewGroup(context), VideoSink {
+class StreamVideoView(context: Context) : ViewGroup(context) {
 
+    private val renderer = SurfaceViewRenderer(context)
+    private val fsr = FsrVideoProcessor(context.applicationContext)
+    private val layoutLock = Any()
+
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private var frameRotation = 0
     private var position: ScreenPosition = if (isDefault21x9Enabled()) {
         ScreenPosition.RATIO_21_9
     } else {
         ScreenPosition.CENTER
     }
     private var lastControllerPosition: ScreenPosition? = null
-    private var fsrEnabled = false
-    private var fsrOptions: DisplayOptions = defaultSettings.fsrDisplayOptions
-    private var preferredFps = 0f
 
-    private var frameWidth = 0
-    private var frameHeight = 0
-    private var frameRotation = 0
-    private val layoutLock = Any()
+    private var session: StreamSession? = null
+    private var rendererReady = false
+    private var sinkAttached = false
 
-    private var initialized = false
-    private var rendererIndex = 0
-    private var firstFrameReported = false
-    private var appliedFrameRate = -1f
-    private var lastFrameAtMs = 0L
+    @Volatile private var targetFrameRate = 0f
+    private var frameRateAsked = false
+    @Volatile private var fsrEnabled = false
+    @Volatile private var fsrSharpness = 2f
+    private var fsrInitialized = false
+    @Volatile private var frameSizeLogs = 0
+    private var fallbackDrawer: GlRectDrawer? = null
 
-    private var renderer: SurfaceViewRenderer = buildRenderer()
+    /** Called on the main thread with the decoded frame size (0x0 when cleared). */
+    var onFrameSizeChanged: ((width: Int, height: Int) -> Unit)? = null
+
+    /** Called on the main thread when the first frame of a new attachment is drawn. */
+    var onFirstFrame: (() -> Unit)? = null
+
+    private val events = object : RendererCommon.RendererEvents {
+        override fun onFirstFrameRendered() {
+            Diagnostics.log("stream", "video: first frame rendered")
+            post {
+                renderer.setBackgroundColor(Color.TRANSPARENT)
+                onFirstFrame?.invoke()
+            }
+        }
+
+        override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {
+            var changed = false
+            synchronized(layoutLock) {
+                if (frameWidth != videoWidth || frameHeight != videoHeight || frameRotation != rotation) {
+                    frameWidth = videoWidth
+                    frameHeight = videoHeight
+                    frameRotation = rotation
+                    changed = true
+                }
+            }
+            if (changed) {
+                // Adaptive resolution can switch often: the first few sizes are enough for the log.
+                if (frameSizeLogs++ < MAX_FRAME_SIZE_LOGS) {
+                    Diagnostics.log("stream", "video: frame ${videoWidth}x$videoHeight rotation=$rotation")
+                }
+                post {
+                    relayoutRenderer()
+                    val (w, h) = displayedFrameSize()
+                    onFrameSizeChanged?.invoke(w, h)
+                }
+            }
+        }
+    }
 
     init {
-        setBackgroundColor(android.graphics.Color.BLACK)
+        setBackgroundColor(Color.BLACK)
         addView(renderer)
-    }
-
-    private fun buildRenderer(): SurfaceViewRenderer {
-        val next = SurfaceViewRenderer(context)
-        next.setEnableHardwareScaler(false)
-        next.setScalingType(ScalingType.SCALE_ASPECT_FIT)
-        next.setZOrderMediaOverlay(false)
-        next.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                appliedFrameRate = -1f
-                applyPreferredFrameRate()
-            }
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                applyPreferredFrameRate()
-            }
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                appliedFrameRate = -1f
-            }
+        renderer.setScalingType(ScalingType.SCALE_ASPECT_FIT)
+        renderer.setMirror(false)
+        // The video sits under the Compose overlays (rail, dialogs, touch pads).
+        renderer.setZOrderMediaOverlay(false)
+        // The surface is recreated now and then; the frame rate hint belongs to the surface.
+        renderer.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = applyFrameRate()
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = applyFrameRate()
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
         })
-        return next
     }
 
-    private fun ensureInitialized() {
-        if (initialized) return
-        initialized = true
-        val drawer = if (fsrEnabled) FsrDrawer(fsrOptions) else GlRectDrawer()
-        renderer.init(
-            eglContext,
-            object : RendererCommon.RendererEvents {
-                override fun onFirstFrameRendered() {
-                    if (!firstFrameReported) {
-                        firstFrameReported = true
-                        post { onFirstFrame() }
-                    }
-                }
-
-                override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {
-                    val changed = synchronized(layoutLock) {
-                        val same = videoWidth == frameWidth && videoHeight == frameHeight && rotation == frameRotation
-                        frameWidth = videoWidth
-                        frameHeight = videoHeight
-                        frameRotation = rotation
-                        !same
-                    }
-                    if (changed) {
-                        post {
-                            requestLayout()
-                            val (w, h) = displayedFrameSize()
-                            if (w > 0 && h > 0) onFrameSize(w, h)
-                        }
-                    }
-                }
-            },
-            EglBase.CONFIG_PLAIN,
-            drawer,
-        )
+    /** Shows [newSession]'s video (null to show nothing). */
+    fun bind(newSession: StreamSession?) {
+        if (newSession === session) return
+        detachSink()
+        if (newSession == null || session != null) clearPicture()
+        session = newSession
+        attachSink()
     }
 
-    fun displayedFrameSize(): Pair<Int, Int> = synchronized(layoutLock) {
-        if (frameRotation % 180 == 0) frameWidth to frameHeight else frameHeight to frameWidth
-    }
-
-    override fun onFrame(frame: VideoFrame) {
-        if (!initialized) return
-        val nowMs = SystemClock.elapsedRealtime()
-        if (lastFrameAtMs != 0L) {
-            val deltaNanos = ((nowMs - lastFrameAtMs).coerceIn(1L, 100L)) * 1_000_000L
-            onFrameRendered(deltaNanos)
-        }
-        lastFrameAtMs = nowMs
-        renderer.onFrame(frame)
-    }
-
-    fun setScreenPosition(value: ScreenPosition) {
+    fun setScreenPosition(newPosition: ScreenPosition) {
         val changed = synchronized(layoutLock) {
             if (lastControllerPosition == null) {
-                lastControllerPosition = value
-                val target = if (value == ScreenPosition.CENTER && isDefault21x9Enabled()) {
+                lastControllerPosition = newPosition
+                val target = if (newPosition == ScreenPosition.CENTER && isDefault21x9Enabled()) {
                     ScreenPosition.RATIO_21_9
                 } else {
-                    value
+                    newPosition
                 }
                 if (position == target) false else {
                     position = target
                     true
                 }
-            } else if (value != lastControllerPosition) {
-                lastControllerPosition = value
-                if (position == value) false else {
-                    position = value
+            } else if (newPosition != lastControllerPosition) {
+                lastControllerPosition = newPosition
+                if (position == newPosition) false else {
+                    position = newPosition
                     true
                 }
             } else {
                 false
             }
         }
-        if (changed) requestLayout()
+        if (changed) relayoutRenderer()
     }
 
-    fun setPreferredFps(fps: Int) {
-        val target = if (fps > 0) fps.toFloat() else 0f
-        if (preferredFps == target) return
-        preferredFps = target
-        applyPreferredFrameRate()
+    /**
+     * Tells the system which frame rate the video is (a 120 fps stream on a 120 Hz panel); 0 for no
+     * preference, which is also the way back. Applied again whenever the surface is (re)created.
+     */
+    fun setTargetFrameRate(fps: Float) {
+        if (fps == targetFrameRate) return
+        targetFrameRate = fps
+        applyFrameRate()
     }
 
-    fun setFsr(enabled: Boolean, options: DisplayOptions) {
-        val changed = fsrEnabled != enabled || (enabled && fsrOptions != options)
-        fsrEnabled = enabled
-        fsrOptions = options
-        if (!initialized) return
-        if (changed) {
-            recreateRenderer()
-        }
-    }
-
-    private fun recreateRenderer() {
-        val old = renderer
-        rendererIndex += 1
-        old.release()
-        removeView(old)
-        initialized = false
-        appliedFrameRate = -1f
-        lastFrameAtMs = 0L
-        renderer = buildRenderer()
-        addView(renderer)
-        ensureInitialized()
-        requestLayout()
-    }
-
-    private fun applyPreferredFrameRate() {
+    private fun applyFrameRate() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val surface = renderer.holder.surface
-        if (surface == null || !surface.isValid) return
-        val target = if (preferredFps > 0f) preferredFps else 0f
-        if (appliedFrameRate == target) return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                surface.setFrameRate(
-                    target,
-                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                    Surface.CHANGE_FRAME_RATE_ALWAYS,
-                )
-            } else {
-                surface.setFrameRate(target, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+        // A 60 fps (or xCloud) stream never asks, so it behaves exactly as before.
+        if (targetFrameRate <= 0f && !frameRateAsked) return
+        try {
+            val surface = renderer.holder.surface
+            if (surface == null || !surface.isValid) return
+            surface.setFrameRate(targetFrameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+            if (targetFrameRate > 0f) {
+                frameRateAsked = true
+                Diagnostics.log("stream", "video: asked the display for ${targetFrameRate.toInt()} fps")
             }
-            appliedFrameRate = target
-            Log.i(TAG, "Surface frame rate set to ${target}Hz")
+        } catch (e: Exception) {
+            Log.w(TAG, "setFrameRate failed", e)
         }
+    }
+
+    fun setFsr(enabled: Boolean, sharpness: Float) {
+        fsrEnabled = enabled
+        fsrSharpness = sharpness
+        fsr.setFsrEnabled(enabled)
+        fsr.setSharpness(sharpness / 10f)
+    }
+
+    /** Decoded frame size after rotation, or 0x0 before the first frame. */
+    fun displayedFrameSize(): Pair<Int, Int> = synchronized(layoutLock) {
+        if (frameWidth <= 0 || frameHeight <= 0) 0 to 0
+        else if (frameRotation % 180 == 0) frameWidth to frameHeight
+        else frameHeight to frameWidth
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        ensureInitialized()
+        attachSink()
     }
 
-    fun release() {
-        if (initialized) {
-            initialized = false
-            renderer.release()
+    override fun onDetachedFromWindow() {
+        try {
+            detachSink()
+            releaseRenderer()
+        } finally {
+            super.onDetachedFromWindow()
         }
-        appliedFrameRate = -1f
-        lastFrameAtMs = 0L
+    }
+
+    private fun attachSink() {
+        val s = session ?: return
+        if (sinkAttached || !ViewCompat.isAttachedToWindow(this)) return
+        if (!ensureRenderer()) return
+        runCatching { s.attachVideo(renderer) }.onFailure { Log.e(TAG, "attachVideo failed", it) }
+        sinkAttached = true
+        // A recreated surface has no reference frame until the next keyframe.
+        runCatching { s.requestKeyframe() }
+    }
+
+    private fun detachSink() {
+        val s = session
+        if (sinkAttached && s != null) runCatching { s.detachVideo(renderer) }
+        sinkAttached = false
+    }
+
+    private fun ensureRenderer(): Boolean {
+        if (rendererReady) return true
+        val egl: EglBase.Context = EglUtils.getRootEglBaseContext() ?: run {
+            Log.e(TAG, "No shared EGL context; cannot render video")
+            return false
+        }
+        frameSizeLogs = 0
+        Diagnostics.trace("stream", "video: renderer init (shared EGL context, FSR drawer)")
+        try {
+            renderer.init(egl, events, EglBase.CONFIG_PLAIN, FsrDrawer())
+        } catch (e: Exception) {
+            Log.w(TAG, "FSR drawer init failed; using the default drawer", e)
+            try {
+                renderer.init(egl, events)
+            } catch (e2: Exception) {
+                Log.e(TAG, "Renderer init failed", e2)
+                return false
+            }
+        }
+        rendererReady = true
+        clearPicture()
+        return true
+    }
+
+    private fun releaseRenderer() {
+        if (!rendererReady) return
+        Diagnostics.log("stream", "video: renderer release")
+        renderer.release()
+        rendererReady = false
+        synchronized(layoutLock) {
+            frameWidth = 0
+            frameHeight = 0
+            frameRotation = 0
+        }
+        relayoutRenderer()
+    }
+
+    private fun clearPicture() {
+        renderer.setBackgroundColor(Color.BLACK)
+        if (rendererReady) renderer.clearImage()
+    }
+
+    @SuppressLint("WrongCall")
+    private fun relayoutRenderer() {
+        renderer.requestLayout()
+        if (!isInLayout) onLayout(false, left, top, right, bottom)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = MeasureSpec.getSize(heightMeasureSpec)
-        setMeasuredDimension(w, h)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         renderer.measure(
-            MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST),
         )
     }
 
@@ -242,18 +286,22 @@ class StreamVideoView(
         val height = b - t
         var left = 0
         var top = 0
-        var right = width
-        var bottom = height
-        val is21x9: Boolean
-        synchronized(layoutLock) {
-            val fw = frameWidth
-            val fh = frameHeight
-            val rot = frameRotation
-            val pos = position
-            is21x9 = pos == ScreenPosition.RATIO_21_9 && fw > 0 && fh > 0
+        var right = 0
+        var bottom = 0
+        var is21x9 = false
+        if (width > 0 && height > 0) {
+            val fw: Int
+            val fh: Int
+            val rot: Int
+            val pos: ScreenPosition
+            synchronized(layoutLock) {
+                fw = frameWidth; fh = frameHeight; rot = frameRotation
+                pos = position
+            }
             if (fw > 0 && fh > 0) {
                 val frameAspect = if (rot % 180 == 0) fw / fh.toFloat() else fh / fw.toFloat()
-                val targetAspect = if (pos == ScreenPosition.RATIO_21_9) ASPECT_21_9 else frameAspect
+                is21x9 = pos == ScreenPosition.RATIO_21_9
+                val targetAspect = if (is21x9) ASPECT_21_9 else frameAspect
                 val size = RendererCommon.getDisplaySize(ScalingType.SCALE_ASPECT_FIT, targetAspect, width, height)
                 val verticalSpace = height - size.y
                 left = (width - size.x) / 2
@@ -266,31 +314,4 @@ class StreamVideoView(
                 bottom = top + size.y
             }
         }
-        renderer.layout(left, top, right, bottom)
-        if (is21x9) {
-            val (dispW, dispH) = displayedFrameSize()
-            applyLayoutAspect(dispW, dispH)
-        } else {
-            applyLayoutAspect(right - left, bottom - top)
-        }
-    }
-
-    private fun applyLayoutAspect(layoutWidth: Int, layoutHeight: Int) {
-        val aspect = if (layoutWidth > 0 && layoutHeight > 0) layoutWidth / layoutHeight.toFloat() else 0f
-        eglRenderer()?.let { runCatching { it.setLayoutAspectRatio(aspect) } }
-    }
-
-    private fun eglRenderer(): EglRenderer? = runCatching {
-        SurfaceViewRenderer::class.java.getDeclaredField("eglRenderer").apply { isAccessible = true }.get(renderer) as? EglRenderer
-    }.getOrNull()
-
-    companion object {
-        private const val TAG = "StreamVideoView"
-        private const val ASPECT_21_9 = 21f / 9f
-        const val KEY_DEFAULT_21_9 = "xbox_default_aspect_21_9"
-
-        fun isDefault21x9Enabled(): Boolean = runCatching {
-            MMKV.defaultMMKV().decodeBool(KEY_DEFAULT_21_9, false)
-        }.getOrDefault(false)
-    }
-}
+        renderer.layout(left, top,
