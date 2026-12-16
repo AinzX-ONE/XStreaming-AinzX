@@ -398,14 +398,28 @@ fun XboxProfilesSection(status: AccountDisplay, onStatusChanged: (AccountDisplay
     }
 
     profileToDelete?.let { target ->
-        WarningConfirmDialog(
-            text = "Hapus profil tersimpan "${target.gamertag}"?",
-            onConfirm = {
-                XboxProfileManager.removeProfile(context, target.id)
-                profiles = XboxProfileManager.getSavedProfiles(context)
-                profileToDelete = null
-            },
-            onDismiss = { profileToDelete = null },
-        )
-    }
+     androidx.compose.material3.AlertDialog(
+         onDismissRequest = { profileToDelete = null },
+         text = { androidx.compose.material3.Text("Hapus profil tersimpan \"${target.gamertag}\"?") },
+         confirmButton = {
+             androidx.compose.material3.TextButton(
+                 onClick = {
+                     XboxProfileManager.removeProfile(context, target.id)
+                     profiles = XboxProfileManager.getSavedProfiles(context)
+                     profileToDelete = null
+                 },
+             ) {
+                 androidx.compose.material3.Text("Hapus")
+             }
+         },
+         dismissButton = {
+             androidx.compose.material3.TextButton(
+                 onClick = { profileToDelete = null },
+             ) {
+                 androidx.compose.material3.Text("Batal")
+             }
+         },
+     )
+ }
+
 }
