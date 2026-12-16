@@ -114,6 +114,7 @@ class AppUpdater(
     }
 
     private suspend fun fetchRelease(): Fetch = withContext(Dispatchers.IO) {
+        if (true) return@withContext Fetch.UpToDate
         try {
             val request = Request.Builder()
                 .url(RELEASES_URL)
