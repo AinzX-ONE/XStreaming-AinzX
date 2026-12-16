@@ -611,7 +611,7 @@ private fun XboxLane(settings: Settings, update: ((Settings) -> Settings) -> Uni
 // country, or a 3-digit UN M49 area code. Shared (not recompiled per call)
 // by resolveXboxMarket()/regionFromLocaleTag() below.
 private val ALPHA2_REGION = Regex("^[A-Za-z]{2}$")
-private val NUMERIC_REGION = Regex("^\d{3}$")
+private val NUMERIC_REGION = Regex("^\\d{3}$")
 
 // Mirrors storePrice.ts's deriveMarketLanguage(): the device's own region
 // when it has one (an ISO 3166 alpha-2 country, from Locale -- the native
