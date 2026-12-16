@@ -624,6 +624,6 @@ private fun xboxPlaytimeText(state: XboxPlaytimeState): String = when (state) {
         val h = m / 60
         val rem = m % 60
         if (h > 0) stringResource(R.string.XboxPlaytimeRemainingHours, h, rem)
-        else stringResource(R.string.XboxPlaytimeRemainingMinutes, m)
+        else "${m}m"
     }
 }
