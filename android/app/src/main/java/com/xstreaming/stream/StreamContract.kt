@@ -207,6 +207,16 @@ sealed class StreamPrompt {
      * down from [secondsLeft].
      */
     data class SessionTimer(val kind: SessionTimerKind, val secondsLeft: Long?, val banner: Boolean = true) : StreamPrompt()
+
+    /**
+     * The game asked to open an external HTTP/HTTPS URL (e.g. gacha/wish history web pages).
+     * Call [respond] with true when the user accepts opening it, or false when cancelled/dismissed.
+     */
+    data class ExternalUrl(
+        val url: String,
+        val title: String = "",
+        val respond: (Boolean) -> Unit = {},
+    ) : StreamPrompt()
 }
 
 /** What a [StreamPrompt.SessionTimer] warns about. */
