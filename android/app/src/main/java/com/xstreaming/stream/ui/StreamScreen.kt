@@ -113,6 +113,8 @@ internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExi
     BackHandler { if (controller.everConnected) controller.toggleRail() else controller.disconnect() }
     // Declared later, so it wins while the editor is open: Back leaves the editor unsaved.
     BackHandler(enabled = controller.padEditorOpen) { controller.closePadEditor() }
+    // Declared last, so it wins while the in-app external URL viewer is open.
+    BackHandler(enabled = controller.activeWebUrl != null) { controller.closeWebUrl() }
 
     // Android 13+: the background keep-alive notification needs this.
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -170,7 +172,7 @@ internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExi
             },
         )
 
-        if (streaming && !controller.railOpen) {
+        if (streaming && !controller.railOpen && controller.activeWebUrl == null) {
             when (controller.inputMode) {
                 StreamInputMode.TOUCH -> NativeTouchLayer(
                     rect = resolveVideoRect(boxWidth.toFloat(), boxHeight.toFloat(), position, frameAspect),
@@ -186,12 +188,12 @@ internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExi
             }
         }
 
-        if (streaming && controller.inputMode == StreamInputMode.GAMEPAD && !controller.padEditorOpen) {
+        if (streaming && controller.inputMode == StreamInputMode.GAMEPAD && !controller.padEditorOpen && controller.activeWebUrl == null) {
             VirtualPadLayer(controller, padSkin)
         }
 
         // GFN Native touch: the profile's key buttons and the on-screen keyboard over the picture.
-        if (streaming && touchMode && !controller.padEditorOpen) {
+        if (streaming && touchMode && !controller.padEditorOpen && controller.activeWebUrl == null) {
             GfnKeyButtonsForProfile(controller)
             if (controller.gfnKeyboardOpen) {
                 GfnVirtualKeyboard(
@@ -268,9 +270,18 @@ internal fun StreamScreen(container: AppContainer, request: StreamRequest, onExi
             )
         }
 
+        controller.activeWebUrl?.let { web ->
+            ExternalUrlWebOverlay(
+                url = web.url,
+                initialTitle = web.title,
+                onClose = controller::closeWebUrl,
+            )
+        }
+
         when (val prompt = controller.prompts.firstOrNull()) {
             is StreamPrompt.MessageDialog -> MessagePromptDialog(prompt) { controller.answerMessage(prompt, it) }
             is StreamPrompt.TextInput -> TextPromptDialog(prompt) { controller.answerText(prompt, it) }
+            is StreamPrompt.ExternalUrl -> ExternalUrlPromptDialog(prompt) { controller.answerExternalUrl(prompt, it) }
             else -> Unit
         }
 

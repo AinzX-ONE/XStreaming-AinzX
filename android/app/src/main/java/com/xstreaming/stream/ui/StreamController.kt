@@ -66,6 +66,9 @@ sealed class StreamNotice {
     object BatteryOptimization : StreamNotice()
 }
 
+/** An external HTTP/HTTPS page currently open in the in-app WebView overlay. */
+internal data class ActiveWebUrl(val url: String, val title: String = "")
+
 /**
  * Everything the stream screen does that is not drawing: the session's life,
  * the keep-alive service, background muting and anti-idle, rumble, service
@@ -125,6 +128,9 @@ internal class StreamController(
 
     /** Service prompts waiting to be shown, the first one on screen. */
     val prompts = mutableStateListOf<StreamPrompt>()
+    /** External page open in the in-app WebView overlay (gacha/wish history etc.). */
+    var activeWebUrl by mutableStateOf<ActiveWebUrl?>(null)
+        private set
     var notice by mutableStateOf<StreamNotice?>(null)
         private set
 
@@ -297,7 +303,7 @@ internal class StreamController(
     /** Whether game input should go to the session now. */
     val inputActive: Boolean
         get() = state == StreamState.Streaming && !railOpen && prompts.isEmpty() && notice == null &&
-            inForeground && !padEditorOpen
+            inForeground && !padEditorOpen && activeWebUrl == null
 
     init {
         refreshPadConfig()
@@ -538,7 +544,17 @@ internal class StreamController(
                 }
             }
             is StreamPrompt.MessageDialog, is StreamPrompt.TextInput -> {
-                if (prompts.isEmpty()) releaseGameInput()
+                if (prompts.isEmpty() && activeWebUrl == null) releaseGameInput()
+                prompts.add(prompt)
+            }
+            is StreamPrompt.ExternalUrl -> {
+                if (activeWebUrl?.url == prompt.url ||
+                    prompts.any { it is StreamPrompt.ExternalUrl && it.url == prompt.url }
+                ) {
+                    runCatching { prompt.respond(false) }
+                    return
+                }
+                if (prompts.isEmpty() && activeWebUrl == null) releaseGameInput()
                 prompts.add(prompt)
             }
         }
@@ -570,6 +586,25 @@ internal class StreamController(
         }
     }
 
+    fun answerExternalUrl(prompt: StreamPrompt.ExternalUrl, open: Boolean) {
+        if (!prompts.remove(prompt)) return
+        try {
+            prompt.respond(open)
+        } catch (_: Exception) {
+        }
+        if (open) {
+            activeWebUrl = ActiveWebUrl(prompt.url, prompt.title)
+        } else if (activeWebUrl == null) {
+            resumeGameInput()
+        }
+    }
+
+    fun closeWebUrl() {
+        if (activeWebUrl == null) return
+        activeWebUrl = null
+        resumeGameInput()
+    }
+
     private fun cancelPrompts() {
         val pending = prompts.toList()
         prompts.clear()
@@ -578,6 +613,7 @@ internal class StreamController(
                 when (p) {
                     is StreamPrompt.MessageDialog -> p.respond(p.cancelIndex)
                     is StreamPrompt.TextInput -> p.submit(null)
+                    is StreamPrompt.ExternalUrl -> p.respond(false)
                     is StreamPrompt.GameTime, is StreamPrompt.SessionTimer -> Unit
                 }
             } catch (_: Exception) {
@@ -826,7 +862,7 @@ internal class StreamController(
     }
 
     fun openRail(byKeys: Boolean = false) {
-        if (railOpen) return
+        if (railOpen || activeWebUrl != null) return
         railOpenedByKeys = byKeys
         railOpen = true
         releaseGameInput()
@@ -1078,6 +1114,7 @@ internal class StreamController(
     private fun stopSession() {
         stopCover()
         cancelPrompts()
+        activeWebUrl = null
         sessionJobs?.cancel()
         sessionJobs = null
         val s = session ?: return

@@ -1,7 +1,21 @@
 package com.xstreaming.stream.ui
 
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.BatteryManager
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +24,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,13 +43,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,16 +65,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import com.xstreaming.R
 import com.xstreaming.core.ui.Palette
@@ -389,5 +415,324 @@ internal fun StreamNoticeDialog(
                 }
             },
         )
+    }
+}
+
+/**
+ * Confirmation dialog when the game requests opening an external web link
+ * (e.g. Genshin Impact wish history or Wuthering Waves convene history).
+ */
+@Composable
+internal fun ExternalUrlPromptDialog(
+    prompt: StreamPrompt.ExternalUrl,
+    onAnswer: (Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val host = remember(prompt.url) { runCatching { Uri.parse(prompt.url).host.orEmpty() }.getOrDefault("") }
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        containerColor = Palette.surface,
+        title = {
+            Text(
+                text = "Buka tautan eksternal",
+                color = Palette.text,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Game ingin membuka tautan web. Sesi streaming kamu tidak akan terputus.",
+                    color = Palette.textSoft,
+                    fontSize = 13.sp,
+                )
+                if (host.isNotEmpty() || prompt.title.isNotEmpty()) {
+                    Text(
+                        text = prompt.title.ifEmpty { host },
+                        color = Palette.white,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = prompt.url,
+                    color = Palette.textDim,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Palette.surfaceHigh)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { copyExternalUrl(context, prompt.url) },
+                    modifier = Modifier.tvFocusRing(),
+                ) {
+                    Text("Salin URL", color = Palette.textSoft)
+                }
+                TextButton(
+                    onClick = { onAnswer(false) },
+                    modifier = Modifier
+                        .tvFocusRing()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Palette.surfaceHigh)
+                        .padding(horizontal = 6.dp),
+                ) {
+                    Text("Batal", color = Palette.text)
+                }
+                TextButton(
+                    onClick = { onAnswer(true) },
+                    modifier = Modifier
+                        .tvFocusRing()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Palette.Provider.xbox)
+                        .padding(horizontal = 8.dp),
+                ) {
+                    Text("Lanjutkan", color = Palette.white, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        properties = DialogProperties(dismissOnClickOutside = false),
+    )
+}
+
+/**
+ * In-app WebView overlay so the player can inspect gacha/wish history and copy
+ * tracker URLs without leaving or disconnecting the active cloud stream.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun ExternalUrlWebOverlay(
+    url: String,
+    initialTitle: String,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    var currentUrl by remember(url) { mutableStateOf(url) }
+    var pageTitle by remember(url) { mutableStateOf(initialTitle) }
+    var loadProgress by remember(url) { mutableStateOf(0) }
+    var canGoBack by remember(url) { mutableStateOf(false) }
+    var webViewRef by remember(url) { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(url) {
+        onDispose {
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.clearHistory()
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
+
+    val host = remember(currentUrl) { runCatching { Uri.parse(currentUrl).host.orEmpty() }.getOrDefault("") }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.bg)
+            .pointerInput(Unit) {},
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Palette.surface)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    val wv = webViewRef
+                    if (wv != null && wv.canGoBack()) {
+                        wv.goBack()
+                    } else {
+                        onClose()
+                    }
+                },
+                modifier = Modifier.size(38.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ArrowBack,
+                    contentDescription = if (canGoBack) "Sebelumnya" else "Tutup",
+                    tint = Palette.white,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = pageTitle.ifBlank { host.ifBlank { "Tautan Eksternal" } },
+                    color = Palette.white,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = currentUrl,
+                    color = Palette.textSoft,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(
+                onClick = { webViewRef?.reload() },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Muat ulang",
+                    tint = Palette.textSoft,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.surfaceHigh)
+                    .clickable(role = Role.Button) { copyExternalUrl(context, currentUrl) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Salin", color = Palette.white, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.surfaceHigh)
+                    .clickable(role = Role.Button) { openExternalInBrowser(context, currentUrl) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Browser", color = Palette.white, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Tutup",
+                    tint = Palette.white,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = loadProgress / 100f,
+                modifier = Modifier.fillMaxWidth().height(2.5.dp),
+                color = Palette.Provider.xbox,
+                trackColor = Palette.surfaceHigh,
+            )
+        } else {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.text.copy(alpha = 0.08f)))
+        }
+
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.setSupportMultipleWindows(false)
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    runCatching {
+                        val cookies = CookieManager.getInstance()
+                        cookies.setAcceptCookie(true)
+                        cookies.setAcceptThirdPartyCookies(this, true)
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, startedUrl: String?, favicon: Bitmap?) {
+                            if (!startedUrl.isNullOrBlank()) currentUrl = startedUrl
+                            canGoBack = view?.canGoBack() == true
+                        }
+
+                        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                            if (!finishedUrl.isNullOrBlank()) currentUrl = finishedUrl
+                            canGoBack = view?.canGoBack() == true
+                            loadProgress = 100
+                        }
+
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url ?: return false
+                            val scheme = target.scheme?.lowercase(Locale.ROOT).orEmpty()
+                            if (scheme == "https" || scheme == "http") return false
+                            if (scheme == "javascript" || scheme == "file" || scheme == "content" || scheme == "data") {
+                                return true
+                            }
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(Intent.ACTION_VIEW, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                            return true
+                        }
+                    }
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            loadProgress = newProgress
+                        }
+
+                        override fun onReceivedTitle(view: WebView?, title: String?) {
+                            if (!title.isNullOrBlank()) pageTitle = title
+                        }
+                    }
+                    loadUrl(url)
+                    webViewRef = this
+                }
+            },
+        )
+    }
+}
+
+private fun copyExternalUrl(context: Context, url: String) {
+    runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("External URL", url))
+        Toast.makeText(context, "URL disalin ke clipboard", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun openExternalInBrowser(context: Context, url: String) {
+    val scheme = runCatching { Uri.parse(url).scheme?.lowercase(Locale.ROOT) }.getOrNull()
+    if (scheme != "http" && scheme != "https") return
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }.onFailure {
+        Toast.makeText(context, "Tidak ada browser untuk membuka tautan", Toast.LENGTH_SHORT).show()
     }
 }
