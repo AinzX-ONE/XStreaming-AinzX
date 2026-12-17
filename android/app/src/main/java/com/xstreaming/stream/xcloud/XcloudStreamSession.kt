@@ -343,7 +343,11 @@ internal class XcloudStreamSession(
 
         val send = { name: String -> { text: String -> sendOn(rtc, name, text) } }
         control = XcloudControlChannel(send(CHANNEL_CONTROL), ::schedule, settings.coop)
-        val systemUi = XcloudSystemUi(emit = { promptChannel.trySend(it) }, exiting = { stopped.get() })
+        val systemUi = XcloudSystemUi(
+            emit = { promptChannel.trySend(it) },
+            exiting = { stopped.get() },
+            trace = { msg -> StreamTrace.step(request, msg) },
+        )
         message = XcloudMessageChannel(
             send = send(CHANNEL_MESSAGE),
             config = XcloudMessageChannel.Config(
